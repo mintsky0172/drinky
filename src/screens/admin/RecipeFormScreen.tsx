@@ -16,6 +16,7 @@ import {
   newVariant,
   nutritionFields,
   prepareVariants,
+  sortEditDrafts,
   type VariantDraft,
 } from "@/src/features/admin/recipeVariants";
 import Toast from "react-native-toast-message";
@@ -93,6 +94,8 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
     ? originals.map(existingVariant)
     : [newVariant(0, params.prefillBrand)],
   );
+  const displayDrafts = original ? sortEditDrafts(drafts) : drafts;
+  const primaryNumber = displayDrafts.findIndex((row) => row.id === 0) + 1;
   const addedCount = drafts.length - originals.length;
   const updateDraft = (id: number, patch: Partial<VariantDraft>) => {
     setDrafts((rows) => rows.map((row) => {
@@ -137,7 +140,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
 
   const [attempted, setAttempted] = useState(false);
   const { variants, sources, edits, errors: validationErrors, warnings: validationWarnings } =
-    prepareVariants(drafts, originals);
+    prepareVariants(displayDrafts, originals);
   if (!name.trim()) validationErrors.push("음료명을 입력해 주세요.");
   if (!drinkIconKey && !pendingDrinkIconUri && !original?.iconUrl) {
     validationErrors.push("음료 아이콘 또는 커스텀 아이콘을 선택해 주세요.");
@@ -260,7 +263,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
       <AppText preset="caption" style={styles.inputLabel}>
         사이즈명을 비우면 기본으로 표시돼요. 사이즈마다 한 잔의 용량과 영양값을 입력하세요.
       </AppText>
-      {drafts.map((draft, index) => (
+      {displayDrafts.map((draft, index) => (
         <View key={draft.id} style={styles.variant}>
           <View style={styles.headerRow}>
             <AppText preset="h3" numberOfLines={1} style={styles.variantTitle}>
@@ -386,7 +389,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
             </AppText>
             {original && (
               <AppText preset="caption" style={styles.inputLabel}>
-                아래 설정은 첫 번째 레시피와 그 브랜드의 새 사이즈, 새 브랜드에 적용돼요.
+                아래 설정은 {primaryNumber}번 레시피와 그 브랜드의 새 사이즈, 새 브랜드에 적용돼요.
               </AppText>
             )}
 

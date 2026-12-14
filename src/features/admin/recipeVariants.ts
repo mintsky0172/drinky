@@ -1,4 +1,4 @@
-import { brandKey, brandLabel, sizeKey } from "../../lib/recipeBrand";
+import { brandKey, brandLabel, sizeKey, sortByBrandLabel } from "../../lib/recipeBrand";
 
 export const nutritionFields = [
   ["mlPerServing", "1회 제공량(mL)"],
@@ -20,6 +20,14 @@ export function newVariant(id: number, brand = "") {
 }
 
 export type VariantDraft = ReturnType<typeof newVariant> & { sizeSourceId?: number };
+
+export function sortEditDrafts(drafts: VariantDraft[]) {
+  // Leave blank rows beside the add button until a brand is chosen.
+  return [
+    ...sortByBrandLabel(drafts.filter((row) => row.brand.trim())),
+    ...drafts.filter((row) => !row.brand.trim()),
+  ];
+}
 
 type VariantIdentity = { brand?: string | null; sizeLabel?: string | null };
 
@@ -82,15 +90,15 @@ export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[
     if (values.sugarGPerServing > 150) warnings.push(`${prefix} · 당류가 150g을 넘어요.`);
     return values;
   });
-  // Only the selected recipe and new rows receive the full form settings.
-  const primaryAndNew = variants.filter((_, index) => {
-    const { id } = drafts[index];
-    return id === 0 || !originals[id];
-  });
-  const sources = drafts
-    .filter((draft) => draft.id === 0 || !originals[draft.id])
-    .map((draft) => draft.sizeSourceId);
-  return { variants: primaryAndNew, sources, edits, errors, warnings };
+  // The API expects the opened recipe first, independent of its display position.
+  const order = drafts.map((_, index) => index).filter((index) => !originals[drafts[index].id]);
+  const primary = drafts.findIndex((row) => row.id === 0);
+  if (originals.length && primary >= 0) order.unshift(primary);
+  return {
+    variants: order.map((index) => variants[index]),
+    sources: order.map((index) => drafts[index].sizeSourceId),
+    edits, errors, warnings,
+  };
 }
 
 export function existingVariant(recipe: {

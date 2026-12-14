@@ -1,4 +1,4 @@
-import { brandLabel, drinkNameKey, groupDrinkResults } from "@/src/lib/recipeBrand";
+import { brandLabel, drinkNameKey, groupDrinkResults, sortByBrandLabel } from "@/src/lib/recipeBrand";
 import {
   FlatList,
   Image,
@@ -273,7 +273,11 @@ const AdminRecipesScreen = () => {
       }
     });
 
-    return groupDrinkResults(sorted, "allNames");
+    return groupDrinkResults(sorted, "allNames").map((group) =>
+      group.choices.length > 1
+        ? { ...group, choices: sortByBrandLabel(group.choices) }
+        : group,
+    );
   }, [recipes, search, selectedCategory, visibilityFilter, sortBy]);
 
   const handleTogglePublic = async (item: RecipeItem) => {

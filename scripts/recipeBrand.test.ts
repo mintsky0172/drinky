@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { isExistingRecipe, recipeDocumentId } from "../seed/recipeIdentity";
 import {
   brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
-  multiBrandNames, recipesForBrand, recipeSizes, resolveSizeSelection, sizeDescription,
+  multiBrandNames, recipesForBrand, recipeSizes, resolveSizeSelection, sizeDescription, sortByBrandLabel,
 } from "../src/lib/recipeBrand";
-import { duplicateBrands, existingVariant, newVariant, prepareVariants } from "../src/features/admin/recipeVariants";
+import { duplicateBrands, existingVariant, newVariant, prepareVariants, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
 import buildEntryPayload, { calculateEntryNutrition } from "../src/features/entries/buildEntryPayload";
 
@@ -350,4 +350,38 @@ test("search orders distinct brands by Korean display name regardless of drink s
     const labels = distinctBrandChoices(items).map((item) => brandLabel(item.brand) || "공통");
     assert.deepEqual(labels, ["공차", "공통", "메가커피", "빽다방", "스타벅스", "컴포즈커피"]);
   }
+});
+
+test("expanded admin rows sort by Korean brand label without dropping sizes or reordering drinks", () => {
+  const groups = groupDrinkResults([
+    { id: "c", name: "라떼", brand: "compose" },
+    { id: "water", name: "물", brand: null },
+    { id: "m1", name: "라떼", brand: "메가커피", sizeLabel: "L" },
+    { id: "s", name: "라떼", brand: "starbucks" },
+    { id: "m2", name: "라떼", brand: "mega", sizeLabel: "S" },
+  ], "allNames");
+  const sorted = sortByBrandLabel(groups[0].choices);
+  assert.deepEqual(sorted.map((row) => row.id), ["m1", "m2", "s", "c"]);
+  assert.deepEqual(groups.map((group) => group.item.id), ["c", "water"]);
+  assert.equal(groups[0].choices[0].id, "c");
+});
+
+test("editor sorts all brands while keeping the opened recipe and new size linked to their IDs", () => {
+  const saved = [
+    { id: "opened", brand: "compose", mlPerServing: 500 },
+    { id: "other", brand: "mega", mlPerServing: 350 },
+    { id: "common", brand: null, mlPerServing: 400 },
+  ];
+  const drafts = saved.map(existingVariant);
+  drafts[1].sugarGPerServing = "7";
+  drafts.push({ ...newVariant(3, "mega"), sizeLabel: "L", sizeSourceId: 1, mlPerServing: "650" });
+  const sorted = sortEditDrafts(drafts);
+  assert.deepEqual(sorted.map((row) => row.id), [2, 1, 3, 0]);
+  const result = prepareVariants(sorted, saved);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.variants.map((row) => row.brand), ["컴포즈커피", "메가커피"]);
+  assert.deepEqual(result.sources, [undefined, 1]);
+  assert.deepEqual(result.edits, [{ id: "other", changes: { sugarGPerServing: 7 } }]);
+  sorted[0].mlPerServing = "-1";
+  assert.match(prepareVariants(sorted, saved).errors[0], /^1번 공통/);
 });
