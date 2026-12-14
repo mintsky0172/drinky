@@ -64,6 +64,8 @@ export default function NewReportScreen() {
           const data = docSnap.data() as {
             name?: string;
             brand?: string | null;
+            sizeLabel?: string;
+            mlPerServing?: number;
             category?: string;
             normalizedName?: string;
             aliases?: string[];
@@ -83,6 +85,8 @@ export default function NewReportScreen() {
             id: docSnap.id,
             name,
             brand: data.brand ?? null,
+            sizeLabel: data.sizeLabel,
+            mlPerServing: data.mlPerServing,
             category: data.category,
             normalizedName: data.normalizedName,
             aliases: data.aliases ?? [],

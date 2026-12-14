@@ -70,7 +70,10 @@ async function pickIconImage() {
   return result.assets[0].uri;
 }
 
-const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
+const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
+  const original = originals[0];
+  const [editingBrand, setEditingBrand] = useState(false);
+  const [sizeFocus, setSizeFocus] = useState<number | null>(null);
   const router = useRouter();
   const { user } = useAuth();
   const params = useLocalSearchParams<{
@@ -85,12 +88,33 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
   const [saving, setSaving] = useState(false);
 
   const [name, setName] = useState(original?.name ?? params.prefillName ?? "");
-  const nextId = useRef(1);
-  const [drafts, setDrafts] = useState(() => [
-    original ? existingVariant(original) : newVariant(0, params.prefillBrand),
-  ]);
+  const nextId = useRef(Math.max(1, originals.length));
+  const [drafts, setDrafts] = useState<VariantDraft[]>(() => original
+    ? originals.map(existingVariant)
+    : [newVariant(0, params.prefillBrand)],
+  );
+  const addedCount = drafts.length - originals.length;
   const updateDraft = (id: number, patch: Partial<VariantDraft>) => {
-    setDrafts((rows) => rows.map((row) => row.id === id ? { ...row, ...patch } : row));
+    setDrafts((rows) => rows.map((row) => {
+      if (row.id === id) return { ...row, ...patch };
+      if (row.sizeSourceId === id && patch.brand !== undefined) {
+        return { ...row, brand: patch.brand };
+      }
+      return row;
+    }));
+  };
+  const addSize = (source: VariantDraft) => {
+    const brand = source.brand.trim() || "공통";
+    const row: VariantDraft = {
+      ...newVariant(nextId.current++, brand),
+      sizeSourceId: source.sizeSourceId ?? source.id,
+    };
+    setSizeFocus(row.id);
+    setDrafts((rows) => {
+      const next = rows.map((item) => item.id === source.id ? { ...item, brand } : item);
+      next.splice(rows.findIndex((item) => item.id === source.id) + 1, 0, row);
+      return next;
+    });
   };
   const [category, setCategory] = useState<string>(original?.category ?? "other");
   const [drinkIconKey, setDrinkIconKey] = useState(original?.drinkIconKey ?? "");
@@ -112,8 +136,8 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
   >(null);
 
   const [attempted, setAttempted] = useState(false);
-  const { variants, errors: validationErrors, warnings: validationWarnings } =
-    prepareVariants(drafts);
+  const { variants, sources, edits, errors: validationErrors, warnings: validationWarnings } =
+    prepareVariants(drafts, originals);
   if (!name.trim()) validationErrors.push("음료명을 입력해 주세요.");
   if (!drinkIconKey && !pendingDrinkIconUri && !original?.iconUrl) {
     validationErrors.push("음료 아이콘 또는 커스텀 아이콘을 선택해 주세요.");
@@ -127,14 +151,18 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
   const canSave = !validationErrors.length && !saving;
 
   const saveLabel = original
-    ? drafts.length > 1
-      ? `저장하고 브랜드 ${drafts.length - 1}개 추가`
+    ? addedCount > 0
+      ? `저장하고 레시피 ${addedCount}개 추가`
       : "저장하기"
     : `레시피 ${drafts.length}개 추가하기`;
 
   const handleSave = async () => {
     setAttempted(true);
-    if (!user || !canSave) return;
+    if (!user || saving) return;
+    if (!canSave) {
+      Toast.show({ type: "error", text1: validationErrors[0] });
+      return;
+    }
     try {
       setSaving(true);
       const shared = {
@@ -152,10 +180,32 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
         tags,
       };
       const recalculated = await saveRecipes(
-        variants.map((variant) => ({ ...shared, ...variant })),
+        variants.map((variant, index) => {
+          // A new size for a sibling must retain that brand's visibility and icons.
+          const sourceId = sources[index];
+          const source = sourceId !== undefined && sourceId > 0 ? originals[sourceId] : undefined;
+          if (!source) return { ...shared, ...variant };
+          return {
+            name: source.name ?? shared.name,
+            normalizedName: source.normalizedName ?? shared.normalizedName,
+            category: source.category ?? shared.category,
+            drinkIconKey: source.drinkIconKey ?? "",
+            calendarIconKey: source.calendarIconKey ?? "",
+            ...(source.iconUrl && { iconUrl: source.iconUrl }),
+            ...(source.ingredientIconUrl && { ingredientIconUrl: source.ingredientIconUrl }),
+            isPublic: source.isPublic !== false,
+            isWaterOnly: Boolean(source.isWaterOnly),
+            aliases: source.aliases ?? [],
+            searchKeywords: source.searchKeywords ?? [],
+            tags: source.tags ?? [],
+            ...variant,
+          };
+        }),
         user.uid,
         {
           original,
+          edits,
+          independentIcons: sources.map((id) => !!id && !!originals[id]),
           drinkUri: pendingDrinkIconUri,
           ingredientUri: pendingIngredientIconUri,
           reportId,
@@ -166,9 +216,9 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
         text1: recalculated === null
           ? "레시피는 저장했지만 이전 기록의 칼로리를 갱신하지 못했어요"
           : original
-            ? drafts.length > 1
-              ? `레시피를 저장하고 브랜드 ${drafts.length - 1}개를 추가했어요`
-              : "레시피를 저장했어요"
+            ? addedCount > 0
+              ? `변경 내용을 저장하고 레시피 ${addedCount}개를 추가했어요`
+              : "변경 내용을 저장했어요"
             : `레시피 ${variants.length}개를 추가했어요`,
         ...(recalculated && { text2: `이전 기록 ${recalculated}건의 칼로리를 갱신했어요.` }),
       });
@@ -197,6 +247,109 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
     setPendingIngredientIconUri(uri);
   };
 
+  const nutritionCard = (
+    <View style={styles.sectionCard}>
+      <AppText preset="h2" style={styles.sectionTitle}>
+        브랜드·사이즈별 영양 정보 {original ? `· ${drafts.length}개` : ""}
+      </AppText>
+      <AppText preset="caption" style={styles.inputLabel}>
+        {original
+          ? "숨김 레시피도 함께 표시해요. 값이 없는 칸은 그대로 두거나 0을 직접 입력하세요."
+          : "브랜드가 없으면 공통을 선택하세요. 비워 둔 카페인, 당류, 칼로리는 0으로 저장돼요."}
+      </AppText>
+      <AppText preset="caption" style={styles.inputLabel}>
+        사이즈명을 비우면 기본으로 표시돼요. 사이즈마다 한 잔의 용량과 영양값을 입력하세요.
+      </AppText>
+      {drafts.map((draft, index) => (
+        <View key={draft.id} style={styles.variant}>
+          <View style={styles.headerRow}>
+            <AppText preset="h3" numberOfLines={1} style={styles.variantTitle}>
+              {index + 1}. {draft.brand.trim() || "브랜드 선택"}
+              {originals[draft.sizeSourceId ?? draft.id]?.isPublic === false ? " · 숨김" : ""}
+            </AppText>
+            {original && draft.id === 0 && (
+              <Pressable hitSlop={8} onPress={() => setEditingBrand((open) => !open)}>
+                <AppText preset="caption">{editingBrand ? "완료" : "브랜드 변경"}</AppText>
+              </Pressable>
+            )}
+            {drafts.length > 1 && !originals[draft.id] && (
+              <Pressable
+                disabled={saving}
+                accessibilityLabel={`${index + 1}번 브랜드 삭제`}
+                hitSlop={8}
+                onPress={() => setDrafts((rows) => rows
+                  .filter((row) => row.id !== draft.id)
+                  .map((row) => row.sizeSourceId === draft.id ? { ...row, sizeSourceId: undefined } : row)
+                )}
+              >
+                <AppText preset="body" style={styles.removeText}>삭제</AppText>
+              </Pressable>
+            )}
+          </View>
+          {draft.sizeSourceId === undefined && (!originals[draft.id] || (draft.id === 0 && editingBrand)) && (
+            <BrandField
+              options={brandOptions}
+              value={draft.brand}
+              onChangeText={(brand) => updateDraft(draft.id, { brand })}
+            />
+          )}
+          <View style={styles.sizeRow}>
+            <TextInput
+              style={[styles.input, styles.sizeInput]}
+              placeholder="사이즈명 (예: M, 그란데)"
+              placeholderTextColor={COLORS.semantic.textMuted}
+              value={draft.sizeLabel}
+              accessibilityLabel={`${index + 1}번 ${draft.brand} 사이즈명`}
+              onChangeText={(sizeLabel) => updateDraft(draft.id, { sizeLabel })}
+              autoFocus={sizeFocus === draft.id}
+              editable={!saving}
+            />
+            <Pressable
+              style={styles.addSize}
+              accessibilityRole="button"
+              accessibilityLabel={`${draft.brand || "공통"} 사이즈 추가`}
+              disabled={saving}
+              onPress={() => addSize(draft)}
+            >
+              <Ionicons name="add" size={16} color={COLORS.semantic.textPrimary} />
+              <AppText preset="body">사이즈 추가</AppText>
+            </Pressable>
+          </View>
+          <View style={styles.nutritionGrid}>
+            {nutritionFields.map(([field, label]) => (
+              <View key={field} style={styles.nutritionCell}>
+                <AppText preset="caption" style={styles.inputLabel} numberOfLines={1} adjustsFontSizeToFit>
+                  {field === "mlPerServing" ? "용량(mL)" : label}
+                </AppText>
+                <TextInput
+                  style={[styles.input, styles.nutritionInput]}
+                  accessibilityLabel={`${index + 1}번 ${draft.brand} ${label}`}
+                  value={draft[field]}
+                  placeholder="—"
+                  placeholderTextColor={COLORS.semantic.textMuted}
+                  onChangeText={(value) => updateDraft(draft.id, { [field]: value })}
+                  keyboardType="decimal-pad"
+                  editable={!saving}
+                />
+              </View>
+            ))}
+          </View>
+        </View>
+      ))}
+      <Pressable
+        style={styles.addBrand}
+        disabled={saving}
+        onPress={() => {
+          const draft = newVariant(nextId.current++);
+          setDrafts((rows) => [...rows, draft]);
+        }}
+      >
+        <Ionicons name="add" size={18} color={COLORS.semantic.textPrimary} />
+        <AppText preset="body">브랜드 추가</AppText>
+      </Pressable>
+    </View>
+  );
+
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView
@@ -213,15 +366,29 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
               />
             </Pressable>
 
-            <AppText preset="h1">{original ? "레시피 수정" : "새 레시피 추가"}</AppText>
+            <AppText preset="h1" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {original ? `${original.name} 수정` : "새 레시피 추가"}
+            </AppText>
 
-            <View style={{ width: 22 }} />
+            {original ? (
+              <Pressable onPress={handleSave} disabled={saving} hitSlop={10} accessibilityRole="button">
+                <AppText preset="h3" color={COLORS.primary.caramel}>
+                  {saving ? "저장 중" : "저장"}
+                </AppText>
+              </Pressable>
+            ) : <View style={{ width: 22 }} />}
           </View>
 
+          {original && nutritionCard}
           <View style={styles.sectionCard}>
             <AppText preset="h2" style={styles.sectionTitle}>
               기본 정보
             </AppText>
+            {original && (
+              <AppText preset="caption" style={styles.inputLabel}>
+                아래 설정은 첫 번째 레시피와 그 브랜드의 새 사이즈, 새 브랜드에 적용돼요.
+              </AppText>
+            )}
 
             <Input label="음료명" value={name} onChangeText={setName} />
             <IconSelectField
@@ -304,61 +471,7 @@ const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
             </View>
           </View>
 
-          <View style={styles.sectionCard}>
-            <AppText preset="h2" style={styles.sectionTitle}>
-              브랜드별 영양 정보
-            </AppText>
-            <AppText preset="caption" style={styles.inputLabel}>
-              브랜드마다 1회 제공량과 영양 정보를 입력하세요. 브랜드가 없으면 공통을 선택하세요. 비워 둔 카페인, 당류, 칼로리는 0으로 저장돼요.
-            </AppText>
-            {drafts.map((draft, index) => (
-              <View key={draft.id} style={styles.variant}>
-                <View style={styles.headerRow}>
-                  <AppText preset="h3" numberOfLines={1} style={styles.variantTitle}>
-                    {original ? (index === 0 ? "기존 · " : `추가 ${index} · `) : `${index + 1}. `}{draft.brand.trim() || "브랜드 선택"}
-                  </AppText>
-                  {drafts.length > 1 && (!original || index > 0) && (
-                    <Pressable
-                      disabled={saving}
-                      accessibilityLabel={`${index + 1}번 브랜드 삭제`}
-                      hitSlop={8}
-                      onPress={() => setDrafts((rows) => rows.filter((row) => row.id !== draft.id))}
-                    >
-                      <AppText preset="body" style={styles.removeText}>삭제</AppText>
-                    </Pressable>
-                  )}
-                </View>
-                <BrandField
-                  options={brandOptions}
-                  value={draft.brand}
-                  onChangeText={(brand) => updateDraft(draft.id, { brand })}
-                />
-                <View style={styles.nutritionGrid}>
-                  {nutritionFields.map(([field, label]) => (
-                    <View key={field} style={styles.nutritionCell}>
-                      <Input
-                        label={label}
-                        value={draft[field]}
-                        onChangeText={(value) => updateDraft(draft.id, { [field]: value })}
-                        keyboardType="decimal-pad"
-                      />
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ))}
-            <Pressable
-              style={styles.addBrand}
-              disabled={saving}
-              onPress={() => {
-                const draft = newVariant(nextId.current++);
-                setDrafts((rows) => [...rows, draft]);
-              }}
-            >
-              <Ionicons name="add" size={18} color={COLORS.semantic.textPrimary} />
-              <AppText preset="body">브랜드 추가</AppText>
-            </Pressable>
-          </View>
+          {!original && nutritionCard}
 
           <View style={styles.sectionCard}>
             <AppText preset="h2" style={styles.sectionTitle}>
@@ -670,12 +783,16 @@ const styles = StyleSheet.create({
     marginTop: 8,
     paddingTop: 6,
   },
+  sizeRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
+  sizeInput: { flex: 1, minWidth: 0 },
+  addSize: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: 4 },
   nutritionGrid: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
+    gap: 6,
+    marginBottom: 10,
   },
-  nutritionCell: { width: "48%" },
+  nutritionCell: { flex: 1, minWidth: 0 },
+  nutritionInput: { textAlign: "center", paddingHorizontal: 2, borderRadius: 10 },
   variantTitle: { flex: 1, marginRight: 12 },
   removeText: { color: "#B24A4A" },
   addBrand: {

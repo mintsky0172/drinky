@@ -17,6 +17,7 @@ type Item = {
   id: string;
   name: string;
   brand?: string | null;
+  sizeLabel?: string | null;
   drinkIconKey?: string;
   iconUrl?: string | null;
 };
@@ -43,7 +44,7 @@ const DrinkQuickPickModal = ({
       <View style={styles.panel}>
         <FlatList
           data={recent}
-          keyExtractor={(i) => JSON.stringify([i.id, i.brand])}
+          keyExtractor={(i) => JSON.stringify([i.id, i.brand, i.sizeLabel])}
           style={styles.list}
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
@@ -51,13 +52,13 @@ const DrinkQuickPickModal = ({
               <Text style={styles.sectionTitle}>자주 마신 음료</Text>
               <FlatList
                 data={frequent}
-                keyExtractor={(i) => JSON.stringify([i.id, i.brand])}
+                keyExtractor={(i) => JSON.stringify([i.id, i.brand, i.sizeLabel])}
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.chipListContent}
                 renderItem={({ item }) => (
                   <Pressable style={styles.chip} onPress={() => onPick(item)}>
-                    <Text style={styles.chipText}>{drinkLabel(item.name, item.brand)}</Text>
+                    <Text style={styles.chipText}>{drinkLabel(item.name, item.brand, item.sizeLabel)}</Text>
                   </Pressable>
                 )}
               />
@@ -90,7 +91,7 @@ const DrinkQuickPickModal = ({
                 ellipsizeMode="tail"
                 lineBreakStrategyIOS="hangul-word"
               >
-                {drinkLabel(item.name, item.brand)}
+                {drinkLabel(item.name, item.brand, item.sizeLabel)}
               </Text>
             </Pressable>
           )}

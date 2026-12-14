@@ -1,4 +1,7 @@
-import { brandKey, brandLabel, brandOptions, recipesForBrand } from "@/src/lib/recipeBrand";
+import {
+  brandKey, brandLabel, brandOptions, drinkNameKey, recipesForBrand,
+  resolveSizeSelection, sizeDescription, sizeKey, type DrinkChoice,
+} from "@/src/lib/recipeBrand";
 import {
   Alert,
   Modal,
@@ -59,6 +62,7 @@ import ToppingSelectModal from "@/src/components/record/ToppingSelectModal";
 import ToppingIcon from "@/src/components/common/ToppingIcon";
 
 type Item = {
+  sizeLabel?: string | null;
   brand?: string | null;
   missingRecipeId?: boolean;
   id: string;
@@ -147,15 +151,8 @@ const UNIT_OPTIONS: Option[] = [
   { value: "ml", label: "mL" },
 ];
 
-const SIZE_OPTIONS: Option[] = [
-  { value: "S", label: "S" },
-  { value: "M", label: "M" },
-  { value: "L", label: "L" },
-  { value: "XL", label: "XL" },
-];
-
 const SIZE_GUIDE_TOOLTIP_TEXT =
-  "일반적인 카페 기준으로 S는 약 355mL, M은 약 473mL, L는 약 591mL 정도예요.";
+  "사이즈마다 한 잔의 용량과 영양성분이 달라요. mL로 입력하면 선택한 사이즈를 기준으로 마신 양만큼 계산해요.";
 
 function mapRecipeIconKeyToAppKey(params: {
   drinkIconKey?: string;
@@ -293,6 +290,7 @@ function buildFallbackItemFromEntry(entry: any): Item | null {
   return {
     id: entry.drinkId || JSON.stringify([drinkName, entry.recipeSnapshot?.brand]),
     missingRecipeId: !entry.drinkId,
+    sizeLabel: entry.sizeLabel ?? null,
     isWaterOnly: Boolean(entry.isWaterOnly),
     name: drinkName,
     category: entry?.category as string | undefined,
@@ -350,28 +348,30 @@ function SelectModal({
       <View style={styles.modalCard}>
         <Text style={styles.modalTitle}>{title}</Text>
         <View style={{ height: 10 }} />
-        {options.map((opt) => {
-          const selected = opt.value === value;
-          return (
-            <Pressable
-              key={opt.value}
-              style={[styles.modalRow, selected && styles.modalRowSelected]}
-              onPress={() => {
-                onSelect(opt.value);
-                onClose();
-              }}
-            >
-              <Text
-                style={[
-                  styles.modalRowText,
-                  selected && styles.modalRowTextSelected,
-                ]}
+        <ScrollView style={{ maxHeight: 320 }}>
+          {options.map((opt) => {
+            const selected = opt.value === value;
+            return (
+              <Pressable
+                key={opt.value}
+                style={[styles.modalRow, selected && styles.modalRowSelected]}
+                onPress={() => {
+                  onSelect(opt.value);
+                  onClose();
+                }}
               >
-                {opt.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+                <Text
+                  style={[
+                    styles.modalRowText,
+                    selected && styles.modalRowTextSelected,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -398,10 +398,10 @@ const RecordCreateScreen = () => {
   const [brandOpen, setBrandOpen] = useState(false);
   const [searchBrand, setSearchBrand] = useState<string | null>(null);
   const [recipeItems, setRecipeItems] = useState<Item[]>([]);
-  const [selected, setSelected] = useState<Item | null>(null);
+  const [selected, setSelected] = useState<Item | DrinkChoice | null>(null);
   // Legacy records did not save the brand. Only the original ID can supply it.
-  const picked = useMemo(() => {
-    if (!selected || selected.brand !== undefined || selected.missingRecipeId) {
+  const drink = useMemo(() => {
+    if (!selected || !("id" in selected) || selected.brand !== undefined || selected.missingRecipeId) {
       return selected;
     }
     const original = recipeItems.find((recipe) => recipe.id === selected.id);
@@ -409,8 +409,13 @@ const RecordCreateScreen = () => {
   }, [selected, recipeItems]);
   const [entryHistory, setEntryHistory] = useState<any[]>([]);
 
-  const brands = useMemo(() => brandOptions(recipeItems, picked), [recipeItems, picked]);
-  const currentBrand = picked ? brandKey(picked.brand) : null;
+  const brands = useMemo(() => brandOptions(recipeItems, drink), [recipeItems, drink]);
+  const currentBrand = drink ? brandKey(drink.brand) : null;
+  const { sizes, picked } = useMemo(
+    () => resolveSizeSelection<Item>(recipeItems, drink),
+    [recipeItems, drink],
+  );
+  const needsSize = !!drink && !picked;
 
   // 폼 상태
   const [date, setDate] = useState<Date>(initialSelectedDate);
@@ -425,8 +430,7 @@ const RecordCreateScreen = () => {
   const [unitModal, setUnitModal] = useState(false);
   const [sizeGuideToolTipOpen, setSizeGuideToolTipOpen] = useState(false);
 
-  const [sizeLabel, setSizeLabel] = useState<string>("M");
-  const [sizeModal, setSizeModal] = useState(false);
+  const [sizeOpen, setSizeOpen] = useState(false);
 
   const [memo, setMemo] = useState("");
   const [editLoading, setEditLoading] = useState(isEditMode);
@@ -464,8 +468,8 @@ const RecordCreateScreen = () => {
           setUnitModal(false);
           return true;
         }
-        if (sizeModal) {
-          setSizeModal(false);
+        if (sizeOpen) {
+          setSizeOpen(false);
           return true;
         }
         if (datePickerOpen) {
@@ -499,7 +503,7 @@ const RecordCreateScreen = () => {
     saveDone,
     saving,
     searchModalOpen,
-    sizeModal,
+    sizeOpen,
     timePickerOpen,
     unitModal,
   ]);
@@ -519,6 +523,7 @@ const RecordCreateScreen = () => {
           return {
             id: d.id,
             brand: data.brand?.trim() || null,
+            sizeLabel: data.sizeLabel?.trim() || null,
             name: (data.name as string) ?? "",
             category: data.category as string | undefined,
             normalizedName: data.normalizedName as string | undefined,
@@ -699,7 +704,7 @@ const RecordCreateScreen = () => {
   }, [picked, unit]);
 
   const handleSelectUnit = (nextUnit: string) => {
-    if (nextUnit === unit) return;
+    if (nextUnit === unit || needsSize) return;
 
     const defaultMl = Math.max(
       1,
@@ -721,14 +726,15 @@ const RecordCreateScreen = () => {
     setUnit("cup");
   };
 
-  const onPick = (item: Item) => {
+  const onPick = (item: Item | DrinkChoice) => {
     if (
-      picked?.id !== item.id ||
-      brandKey(picked?.brand) !== brandKey(item.brand)
+      !drink || drinkNameKey(drink.name) !== drinkNameKey(item.name) ||
+      currentBrand !== brandKey(item.brand)
     ) {
       setSelectedToppings([]);
     }
     setBrandOpen(false);
+    setSizeOpen(false);
     setSelected(item);
     setSearch(item.name);
     setSearchQuery(item.name);
@@ -747,8 +753,11 @@ const RecordCreateScreen = () => {
     const byRecipeId = new Map(recipeItems.map((item) => [item.id, item]));
     const getResolvedItem = (entry: any): Item | null => {
       const recipe = byRecipeId.get(entry.drinkId);
-      if (recipe && (!entry.recipeSnapshot ||
-          brandKey(recipe.brand) === brandKey(entry.recipeSnapshot.brand))) {
+      if (
+        recipe &&
+        (!entry.sizeLabel || sizeKey(recipe.sizeLabel) === sizeKey(entry.sizeLabel)) &&
+        (!entry.recipeSnapshot || brandKey(recipe.brand) === brandKey(entry.recipeSnapshot.brand))
+      ) {
         return recipe;
       }
       return buildFallbackItemFromEntry(entry);
@@ -759,7 +768,7 @@ const RecordCreateScreen = () => {
     entryHistory.forEach((entry) => {
       const item = getResolvedItem(entry);
       if (!item) return;
-      const key = JSON.stringify([item.id, brandKey(item.brand)]);
+      const key = JSON.stringify([item.id, brandKey(item.brand), sizeKey(item.sizeLabel)]);
       if (seenRecent.has(key)) return;
       seenRecent.add(key);
       recent.push(item);
@@ -772,7 +781,7 @@ const RecordCreateScreen = () => {
     entryHistory.forEach((entry) => {
       const item = getResolvedItem(entry);
       if (!item) return;
-      const key = JSON.stringify([item.id, brandKey(item.brand)]);
+      const key = JSON.stringify([item.id, brandKey(item.brand), sizeKey(item.sizeLabel)]);
       const consumedAtMs =
         typeof entry?.consumedAt?.toMillis === "function"
           ? Number(entry.consumedAt.toMillis())
@@ -803,21 +812,25 @@ const RecordCreateScreen = () => {
   const onSelectBrand = (key: string) => {
     setBrandOpen(false);
     if (key === currentBrand) return;
-    const { match } = recipesForBrand(recipeItems, key, picked);
-    if (match) {
-      setSelected(match);
-      setSearch(match.name);
-      setSearchQuery(match.name);
+    setSizeOpen(false);
+    const { matches } = recipesForBrand(recipeItems, key, drink);
+    if (matches.length) {
+      const { name, brand } = matches[0];
+      setSelected({ name, brand });
+      setSearch(name);
+      setSearchQuery(name);
       return;
     }
 
-    // Keep the current selection until a replacement recipe is confirmed.
+    // Only open brand-first search before a drink has been selected.
+    if (drink) return;
     setSearchBrand(key);
     setSearchQuery("");
     setSearchModalOpen(true);
   };
 
   const onSearch = () => {
+    setSizeOpen(false);
     setBrandOpen(false);
     setSearchBrand(null);
     setSearchQuery(search);
@@ -827,7 +840,7 @@ const RecordCreateScreen = () => {
   const onSave = async () => {
     if (saving) return;
     if (!picked) {
-      Alert.alert("알림", "음료를 선택해 주세요.");
+      Alert.alert("알림", needsSize ? "사이즈를 선택해 주세요." : "음료를 선택해 주세요.");
       return;
     }
 
@@ -837,6 +850,7 @@ const RecordCreateScreen = () => {
         drinkName: picked.name,
         drinkId: picked.missingRecipeId ? null : picked.id,
         recipeBrand: picked.brand,
+        sizeLabel: picked.sizeLabel,
         iconKey: resolveCalendarIconKey({
           calendarIconKey: picked.calendarIconKey,
           name: picked.name,
@@ -987,7 +1001,7 @@ const RecordCreateScreen = () => {
             </View>
             <Pressable style={styles.fieldRow} onPress={onSearch}>
               <Text style={styles.fieldTextMuted} numberOfLines={1}>
-                {picked?.name ?? "음료를 검색해 주세요"}
+                {drink?.name ?? "음료를 검색해 주세요"}
               </Text>
               <Image source={searchIcon} style={styles.icon} />
             </Pressable>
@@ -999,10 +1013,13 @@ const RecordCreateScreen = () => {
               accessibilityLabel="브랜드 선택"
               accessibilityState={{ expanded: brandOpen, disabled: !brands.length }}
               disabled={!brands.length}
-              onPress={() => setBrandOpen((open) => !open)}
+              onPress={() => {
+                setSizeOpen(false);
+                setBrandOpen((open) => !open);
+              }}
             >
               <Text style={styles.fieldTextMuted} numberOfLines={1}>
-                {picked ? brandLabel(picked.brand) || "공통" : "브랜드를 선택해 주세요"}
+                {drink ? brandLabel(drink.brand) || "공통" : "브랜드를 선택해 주세요"}
               </Text>
               <Ionicons
                 name={brandOpen ? "chevron-up" : "chevron-down"}
@@ -1010,7 +1027,7 @@ const RecordCreateScreen = () => {
                 color={COLORS.semantic.textSecondary}
               />
             </Pressable>
-            {brandOpen && (
+            {brandOpen && brands.length > 0 && (
               <ScrollView
                 style={styles.brandMenu}
                 nestedScrollEnabled
@@ -1090,6 +1107,54 @@ const RecordCreateScreen = () => {
                 ) : null}
               </View>
             </View>
+            {(needsSize || picked?.sizeLabel || sizes.length > 1) && (
+              <View style={{ marginBottom: 10 }}>
+                <Pressable
+                  style={styles.fieldRow}
+                  accessibilityRole="button"
+                  accessibilityLabel="사이즈 선택"
+                  accessibilityState={{ expanded: sizeOpen, disabled: sizes.length < 2 }}
+                  disabled={sizes.length < 2}
+                  onPress={() => {
+                    setBrandOpen(false);
+                    setSizeOpen((open) => !open);
+                  }}
+                >
+                  <Text style={styles.fieldTextMuted} numberOfLines={1}>
+                    {picked ? `사이즈 · ${sizeDescription(picked)}` :
+                      sizes.length ? "사이즈를 선택해 주세요" : "음료를 다시 선택해 주세요"}
+                  </Text>
+                  {sizes.length > 1 && (
+                    <Ionicons
+                      name={sizeOpen ? "chevron-up" : "chevron-down"}
+                      size={16}
+                      color={COLORS.semantic.textSecondary}
+                    />
+                  )}
+                </Pressable>
+                {sizeOpen && sizes.length > 1 && (
+                  <ScrollView style={styles.brandMenu} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                    {sizes.map((recipe) => (
+                      <Pressable
+                        key={recipe.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: picked?.id === recipe.id }}
+                        style={styles.brandOption}
+                        onPress={() => {
+                          setSelected(recipe);
+                          setSizeOpen(false);
+                        }}
+                      >
+                        <Text style={styles.fieldTextMuted}>{sizeDescription(recipe)}</Text>
+                        {picked?.id === recipe.id && (
+                          <Ionicons name="checkmark" size={18} color={COLORS.primary.caramel} />
+                        )}
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+            )}
             <View style={styles.amountRow}>
               <View style={styles.amountBox}>
                 <TextField
@@ -1115,6 +1180,7 @@ const RecordCreateScreen = () => {
 
               <Pressable
                 style={styles.amountSelect}
+                disabled={needsSize}
                 onPress={() => setUnitModal(true)}
               >
                 <Text style={styles.amountSelectText}>
@@ -1122,7 +1188,7 @@ const RecordCreateScreen = () => {
                 </Text>
                 <Text style={styles.fieldIcon}>▾</Text>
               </Pressable>
-              {amountHintText ? (
+              {amountHintText && !picked?.sizeLabel && sizes.length <= 1 ? (
                 <Text style={styles.amountHint}>{amountHintText}</Text>
               ) : null}
             </View>
@@ -1277,6 +1343,7 @@ const RecordCreateScreen = () => {
             variant="primary"
             onPress={onSave}
             loading={saving}
+            disabled={needsSize}
           />
         </View>
 
@@ -1288,7 +1355,7 @@ const RecordCreateScreen = () => {
           query={searchQuery}
           items={searchItems}
           onChangeQuery={setSearchQuery}
-          onPick={onPick}
+          onPick={({ name, brand }) => onPick({ name, brand })}
           onClose={() => setSearchModalOpen(false)}
         />
 
@@ -1319,15 +1386,6 @@ const RecordCreateScreen = () => {
           onClose={() => setUnitModal(false)}
           onSelect={handleSelectUnit}
         />
-        <SelectModal
-          visible={sizeModal}
-          title="사이즈 선택"
-          options={SIZE_OPTIONS}
-          value={sizeLabel}
-          onClose={() => setSizeModal(false)}
-          onSelect={setSizeLabel}
-        />
-
         {/* 날짜/시간 피커 */}
         {Platform.OS === "ios" ? (
           <>
@@ -1442,7 +1500,7 @@ const RecordCreateScreen = () => {
               setLocation("");
               setServings("1");
               setUnit("cup");
-              setSizeLabel("M");
+              setSizeOpen(false);
               setMemo("");
               setSelectedToppings([]);
               setToppingModalOpen(false);
@@ -1585,7 +1643,7 @@ const styles = StyleSheet.create({
     color: COLORS.semantic.textMuted,
   },
   brandPlaceholder: {
-    top: 13,
+    top: 8,
     left: 14,
     right: 14,
   },

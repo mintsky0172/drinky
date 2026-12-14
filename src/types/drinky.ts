@@ -1,7 +1,8 @@
 import type { Timestamp, FieldValue } from "firebase/firestore";
 import { EntryTopping } from "./topping";
 
-export type SizeLabel = "S" | "M" | "L" | "custom";
+// 브랜드가 정한 사이즈명 (예: S, Tall, 그란데)
+export type SizeLabel = string;
 export type Unit = "cup" | "ml";
 
 // 레시피북에서 오는 데이터
@@ -43,7 +44,7 @@ export type EntryDoc = {
   calendarIconUrl?: string | null;
   isWaterOnly: boolean;
 
-  sizeLabel?: SizeLabel;
+  sizeLabel?: SizeLabel | null;
 
   servings: number;
   unit: Unit;

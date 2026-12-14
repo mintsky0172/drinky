@@ -22,26 +22,50 @@ export function brandKey(raw?: string | null) {
   return label.toLowerCase();
 }
 
-export function drinkLabel(name: string, brand?: string | null) {
+export function drinkLabel(name: string, brand?: string | null, size?: string | null) {
   const label = brandLabel(brand);
-  return label ? `${label} · ${name}` : name;
+  return [label, name, size?.trim()].filter(Boolean).join(" · ");
 }
 
 export function matchesDrink(
-  item: { name: string; brand?: string | null; normalizedName?: string;
+  item: { name: string; brand?: string | null; sizeLabel?: string | null; normalizedName?: string;
     aliases?: string[]; searchKeywords?: string[] },
   query: string,
 ) {
-  const text = [item.brand, brandLabel(item.brand), item.name, item.normalizedName,
+  const text = [item.brand, brandLabel(item.brand), item.name, item.sizeLabel, item.normalizedName,
     ...(item.aliases ?? []), ...(item.searchKeywords ?? [])].join(" ").toLowerCase();
   return query.trim().toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
-type BrandRecipe = { name: string; brand?: string | null };
+type BrandRecipe = { name: string; brand?: string | null; sizeLabel?: string | null; mlPerServing?: number };
+
+export function sizeKey(size?: string | null) {
+  const key = size?.replace(/\s+/g, "").toLowerCase();
+  return key === "기본" ? "" : key || "";
+}
+
+export function sizeDescription(recipe: Pick<BrandRecipe, "sizeLabel" | "mlPerServing">) {
+  const label = recipe.sizeLabel?.trim() || "기본";
+  return recipe.mlPerServing ? `${label} · ${recipe.mlPerServing}mL` : label;
+}
+
+export function recipeSizes<T extends BrandRecipe & { id: string }>(
+  recipes: T[], picked: T, brand = brandKey(picked.brand),
+) {
+  const name = drinkNameKey(picked.name);
+  const sizes = recipes.filter((item) =>
+    brandKey(item.brand) === brand && drinkNameKey(item.name) === name && item.id !== picked.id,
+  );
+  // An edited entry may refer to a hidden recipe or an older nutrition snapshot.
+  if (brand === brandKey(picked.brand)) sizes.push(picked);
+  return sizes.sort((a, b) => (a.mlPerServing ?? 0) - (b.mlPerServing ?? 0));
+}
 
 export function brandOptions(recipes: BrandRecipe[], picked: BrandRecipe | null) {
   const options = new Map<string, string>();
-  for (const recipe of picked ? [...recipes, picked] : recipes) {
+  const selectedName = picked ? drinkNameKey(picked.name) : null;
+  for (const recipe of recipes) {
+    if (selectedName !== null && drinkNameKey(recipe.name) !== selectedName) continue;
     const key = brandKey(recipe.brand);
     if (!options.has(key)) options.set(key, brandLabel(recipe.brand) || "공통");
   }
@@ -56,15 +80,15 @@ export function recipesForBrand<T extends BrandRecipe>(
   picked: BrandRecipe | null,
 ) {
   const available = recipes.filter((recipe) => brandKey(recipe.brand) === key);
-  if (!picked) return { available, match: null };
+  if (!picked) return { available, matches: [], match: null };
 
   // Avoid guessing between different sizes or temperature variants.
   const name = drinkNameKey(picked.name);
   const matches = available.filter((recipe) => drinkNameKey(recipe.name) === name);
-  return { available, match: matches.length === 1 ? matches[0] : null };
+  return { available, matches, match: matches.length === 1 ? matches[0] : null };
 }
 
-function drinkNameKey(name: string) {
+export function drinkNameKey(name: string) {
   return name.replace(/\s+/g, "").toLowerCase();
 }
 
@@ -83,16 +107,41 @@ export function multiBrandNames(items: BrandRecipe[]) {
 
 export function groupDrinkResults<T extends BrandRecipe & { id: string }>(
   sortedMatches: T[],
-  multiple: Set<string>,
+  groupNames: ReadonlySet<string> | "allNames",
 ) {
   const rows = new Map<string, { key: string; item: T; choices: T[]; hideBrand: boolean }>();
   for (const item of sortedMatches) {
     const name = drinkNameKey(item.name);
-    const hideBrand = multiple.has(name);
-    const key = hideBrand ? `name:${name}` : `id:${item.id}`;
+    const hideBrand = groupNames === "allNames" || groupNames.has(name);
+    const key = `name:${name}`;
     const row = rows.get(key);
     if (row) row.choices.push(item);
     else rows.set(key, { key, item, choices: [item], hideBrand });
   }
   return Array.from(rows.values());
+}
+
+// Search displays one option per brand. The record form resolves the size separately.
+export function distinctBrandChoices<T extends BrandRecipe>(matches: T[]) {
+  const brands = new Map<string, T>();
+  for (const recipe of matches) {
+    const key = brandKey(recipe.brand);
+    if (!brands.has(key)) brands.set(key, recipe);
+  }
+  return Array.from(brands.values());
+}
+
+export type DrinkChoice = Pick<BrandRecipe, "name" | "brand">;
+
+export function resolveSizeSelection<T extends BrandRecipe & { id: string }>(
+  recipes: T[],
+  choice: DrinkChoice | T | null,
+): { sizes: T[]; picked: T | null } {
+  if (!choice) return { sizes: [], picked: null };
+  if ("id" in choice) {
+    return { sizes: recipeSizes(recipes, choice), picked: choice };
+  }
+  const { matches } = recipesForBrand(recipes, brandKey(choice.brand), choice);
+  const sizes = matches.sort((a, b) => (a.mlPerServing ?? 0) - (b.mlPerServing ?? 0));
+  return { sizes, picked: sizes.length === 1 ? sizes[0] : null };
 }

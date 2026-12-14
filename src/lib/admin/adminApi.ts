@@ -10,8 +10,8 @@ import {
   where,
   writeBatch,
 } from "firebase/firestore";
-import { duplicateBrands } from "@/src/features/admin/recipeVariants";
-import { brandKey } from "@/src/lib/recipeBrand";
+import { duplicateBrands, nutritionFields, variantKey, type NutritionEdit } from "@/src/features/admin/recipeVariants";
+import { brandKey, brandLabel, drinkNameKey } from "@/src/lib/recipeBrand";
 import { db } from "../firebase";
 import { InquiryDoc, ReportDoc } from "@/src/types/admin";
 import { uploadIconToStorage } from "@/src/features/admin/uploadDrinkIcon";
@@ -22,6 +22,7 @@ export type Recipe = {
   id: string;
   name?: string;
   brand?: string;
+  sizeLabel?: string | null;
   category?: string;
   drinkIconKey?: string;
   iconUrl?: string;
@@ -46,6 +47,7 @@ export type Recipe = {
 type RecipeWriteInput = {
   name: string;
   brand?: string;
+  sizeLabel?: string | null;
   category?: string;
   drinkIconKey?: string;
   iconUrl?: string;
@@ -171,22 +173,37 @@ export async function updateInquiryStatus(
   });
 }
 
-export async function getRecipeById(recipeId: string) {
-  const ref = doc(db, "recipes", recipeId);
-  const snap = await getDoc(ref);
+export async function getRecipeGroup(id: string, groupIds?: string) {
+  const selected = await getDoc(doc(db, "recipes", id));
+  if (!selected.exists()) return null;
+  const first = { ...selected.data(), id: selected.id } as Recipe;
+  const name = drinkNameKey(first.name ?? "");
+  if (!name) return [first];
 
-  if (!snap.exists()) return null;
-
-  return { ...snap.data(), id: snap.id } as Recipe;
+  // The list already knows all matching IDs. Direct links lack that index.
+  const candidates = groupIds
+    ? await Promise.all(
+        Array.from(new Set<string>(JSON.parse(groupIds)))
+          .filter((otherId) => otherId !== id)
+          .map((otherId) => getDoc(doc(db, "recipes", otherId))),
+      )
+    : (await getDocs(collection(db, "recipes"))).docs;
+  const siblings = candidates
+    .filter((snap) => snap.id !== id && snap.exists() && drinkNameKey(snap.get("name") ?? "") === name)
+    .map((snap) => ({ ...snap.data(), id: snap.id } as Recipe))
+    .sort((a, b) => brandLabel(a.brand).localeCompare(brandLabel(b.brand), "ko")
+      || (a.mlPerServing ?? 0) - (b.mlPerServing ?? 0));
+  return [first, ...siblings];
 }
 
 export class DuplicateRecipeError extends Error {}
 
-async function checkAddedBrands(inputs: RecipeWriteInput[], original: Recipe) {
+async function checkAddedBrands(
+  inputs: RecipeWriteInput[], original: Recipe | undefined, edits: NutritionEdit[],
+) {
   const [first] = inputs;
-  const sameBrand = brandKey(first.brand) === brandKey(original.brand);
-  const sameName = first.name === original.name;
-  const additions = sameBrand && sameName ? inputs.slice(1) : inputs;
+  const sameRecipe = original && first.name === original.name && variantKey(first) === variantKey(original);
+  const additions = sameRecipe ? inputs.slice(1) : inputs;
   if (!additions.length) return;
 
   const recipes = collection(db, "recipes");
@@ -194,12 +211,14 @@ async function checkAddedBrands(inputs: RecipeWriteInput[], original: Recipe) {
     getDocs(query(recipes, where("normalizedName", "==", first.normalizedName ?? first.name.replace(/\s/g, "")))),
     getDocs(query(recipes, where("name", "==", first.name))),
   ]);
+  const pending = new Map(edits.map((edit) => [edit.id, edit.changes]));
   const others = snapshots.flatMap((snapshot) =>
-    snapshot.docs.filter((item) => item.id !== original.id).map((item) => item.data()),
+    snapshot.docs.filter((item) => item.id !== original?.id)
+      .map((item) => ({ ...item.data(), ...pending.get(item.id) })),
   );
   const duplicates = duplicateBrands(additions, others);
   if (duplicates.length) {
-    throw new DuplicateRecipeError(`이미 등록된 브랜드예요 · ${duplicates.join(", ")}`);
+    throw new DuplicateRecipeError(`이미 등록된 브랜드와 사이즈예요 · ${duplicates.join(", ")}`);
   }
 }
 
@@ -261,14 +280,16 @@ export async function saveRecipes(
   adminUid: string,
   options: {
     original?: Recipe;
+    edits: NutritionEdit[];
+    independentIcons?: boolean[];
     drinkUri?: string | null;
     ingredientUri?: string | null;
     reportId?: string;
-  } = {},
+  },
 ) {
   if (!inputs.length) throw new Error("No recipes to create");
   const { original } = options;
-  if (original) await checkAddedBrands(inputs, original);
+  await checkAddedBrands(inputs, original, options.edits);
   const refs = inputs.map((_, index) =>
     original && index === 0
       ? doc(db, "recipes", original.id)
@@ -302,23 +323,51 @@ export async function saveRecipes(
   inputs.forEach((input, index) => {
     const payload = {
       ...input,
-      ...sharedIcons,
+      ...(options.independentIcons?.[index] ? {} : sharedIcons),
       updatedAt: serverTimestamp(),
       updatedBy: adminUid,
       source: "admin",
     };
     if (original && index === 0) {
-      // Keep legacy brand codes and absent nutrition fields when adding siblings.
-      const patch: Record<string, unknown> = { ...payload };
+      // Only explicitly edited nutrition fields may replace existing data.
+      const patch: Record<string, unknown> = { ...input };
+      for (const [field] of nutritionFields) delete patch[field];
+      delete patch.sizeLabel;
       if (brandKey(input.brand) === brandKey(original.brand)) delete patch.brand;
-      for (const field of ["caffeineMgPerServing", "sugarGPerServing", "calorieKcalPerServing"] as const) {
-        if (original[field] == null && input[field] === 0) delete patch[field];
+      for (const field of Object.keys(patch)) {
+        const before = original[field as keyof Recipe];
+        const value = patch[field];
+        if (JSON.stringify(value) === JSON.stringify(before) ||
+            (before == null && Array.isArray(value) && !value.length)) {
+          delete patch[field];
+        }
       }
-      batch.update(refs[index], patch);
+      if (input.name === original.name) delete patch.normalizedName;
+      if (input.isPublic === (original.isPublic ?? true)) delete patch.isPublic;
+      if (input.isWaterOnly === Boolean(original.isWaterOnly)) delete patch.isWaterOnly;
+      if (input.category === (original.category ?? "other")) delete patch.category;
+      if (!original.drinkIconKey && !input.drinkIconKey) delete patch.drinkIconKey;
+      if (!original.calendarIconKey && !input.calendarIconKey) delete patch.calendarIconKey;
+      const primary = options.edits.find((edit) => edit.id === original.id);
+      Object.assign(patch, sharedIcons, primary?.changes);
+      if (Object.keys(patch).length) {
+        batch.update(refs[index], {
+          ...patch, updatedAt: serverTimestamp(), updatedBy: adminUid, source: "admin",
+        });
+      }
     } else {
       batch.set(refs[index], { ...payload, createdAt: serverTimestamp() });
     }
   });
+  for (const edit of options.edits) {
+    if (edit.id === original?.id) continue;
+    batch.update(doc(db, "recipes", edit.id), {
+      ...edit.changes,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid,
+      source: "admin",
+    });
+  }
   if (options.reportId) {
     batch.update(doc(db, "reports", options.reportId), {
       status: "done",
@@ -329,15 +378,20 @@ export async function saveRecipes(
   await batch.commit();
 
   // The recipe batch is committed. Never retry the inserts on a backfill error.
-  if (original && (original.mlPerServing !== inputs[0].mlPerServing ||
-      (original.calorieKcalPerServing ?? 0) !== inputs[0].calorieKcalPerServing)) {
+  let updated = 0;
+  let failed = false;
+  for (const edit of options.edits) {
+    if (!edit.recalculate) continue;
     try {
-      return await recalculateRecipeEntryCalories(
-        original.id, inputs[0].calorieKcalPerServing, inputs[0].mlPerServing, adminUid,
+      updated += await recalculateRecipeEntryCalories(
+        edit.id,
+        edit.recalculate.calorieKcalPerServing,
+        edit.recalculate.mlPerServing,
+        adminUid,
       );
     } catch {
-      return null;
+      failed = true;
     }
   }
-  return 0;
+  return failed ? null : updated;
 }

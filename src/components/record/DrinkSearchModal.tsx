@@ -1,4 +1,4 @@
-import { brandKey, brandLabel, groupDrinkResults, matchesDrink, multiBrandNames } from "@/src/lib/recipeBrand";
+import { brandKey, brandLabel, distinctBrandChoices, groupDrinkResults, matchesDrink, multiBrandNames } from "@/src/lib/recipeBrand";
 import {
   Keyboard,
   Modal,
@@ -30,6 +30,7 @@ export type SearchableDrinkItem = {
   popularityScore?: number;
   brand?: string | null;
   mlPerServing?: number;
+  sizeLabel?: string | null;
 };
 
 type Props = {
@@ -135,7 +136,10 @@ const DrinkSearchModal = ({
         return matchesDrink(item, q);
       })
       .sort(compareBySort);
-    return groupDrinkResults(sorted, multiple);
+    return groupDrinkResults(sorted, multiple).map((group) => ({
+      ...group,
+      choices: distinctBrandChoices(group.choices),
+    }));
   }, [available, multiple, query, selectedCategory, sortMode]);
 
   const choosing = choiceKey ? filtered.find((row) => row.key === choiceKey) : undefined;
@@ -320,9 +324,6 @@ const DrinkSearchModal = ({
                   }}
                 >
                   <Text style={styles.rowText}>{brandLabel(choice.brand) || "공통"}</Text>
-                  {choice.mlPerServing ? (
-                    <Text style={styles.rowBrand}>{choice.mlPerServing}mL</Text>
-                  ) : null}
                 </Pressable>
               ))}
             </ScrollView>

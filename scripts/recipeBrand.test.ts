@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isExistingRecipe, recipeDocumentId } from "../seed/recipeIdentity";
-import { brandOptions, drinkLabel, groupDrinkResults, matchesDrink, multiBrandNames, recipesForBrand } from "../src/lib/recipeBrand";
+import {
+  brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
+  multiBrandNames, recipesForBrand, recipeSizes, resolveSizeSelection, sizeDescription,
+} from "../src/lib/recipeBrand";
 import { duplicateBrands, existingVariant, newVariant, prepareVariants } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
 import buildEntryPayload, { calculateEntryNutrition } from "../src/features/entries/buildEntryPayload";
@@ -61,12 +64,24 @@ test("the selected serving and brand survive edits independently of location and
   assert.deepEqual([edited.totalMl, edited.totalCaffeineMg, edited.totalCalorieKcal], [800, 230, 405]);
 });
 
-test("the dropdown groups brand aliases and keeps the saved brand and generic option", () => {
-  const options = brandOptions(
-    [latte, { ...latte, brand: "메가커피" }, { name: "물" }],
-    other,
-  );
-  assert.deepEqual(options.map((option) => option.label), ["공통", "메가커피", "스타벅스"]);
+test("the dropdown only lists registered brands for this drink across all sizes", () => {
+  const catalog = [
+    { ...latte, sizeLabel: "S" },
+    { ...latte, brand: "메가커피", sizeLabel: "L" },
+    { ...other, name: "카페라떼" },
+    { name: "물" },
+    { name: "아이스 카페 라떼", brand: "paik" },
+  ];
+  const labels = brandOptions(catalog, latte).map((option) => option.label);
+  assert.deepEqual(labels, ["메가커피", "스타벅스"]);
+  assert.deepEqual(brandOptions(catalog, { name: "물" }), [{ key: "", label: "공통" }]);
+  assert.deepEqual(brandOptions(catalog, { name: "단종 메뉴", brand: "공차" }), []);
+  assert.equal(brandOptions(catalog, null).length, 4);
+});
+
+test("the common option requires a matching unbranded recipe", () => {
+  const options = brandOptions([latte, { name: "카페라떼", brand: null }], other);
+  assert.deepEqual(options.map((option) => option.label), ["공통", "메가커피"]);
 });
 
 test("brand-first selection filters recipes and only a unique same-name recipe switches directly", () => {
@@ -190,4 +205,140 @@ test("nutrition preview and saved totals agree for cups, mL and repeated topping
       ], expected);
     }
   }
+});
+
+test("admin groups matching names across brands and sizes, retaining each editable ID", () => {
+  const recipes = [
+    { ...latte, id: "large", name: "카페라떼", isPublic: false },
+    { ...latte, id: "iced", name: "아이스 카페라떼", isPublic: true },
+    { ...latte, id: "small", isPublic: true },
+    { ...other, id: "other", isPublic: true },
+  ];
+  const rows = groupDrinkResults(recipes, "allNames");
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0].choices.map((r) => r.id), ["large", "small", "other"]);
+  assert.equal(rows[1].item.id, "iced");
+  const visible = groupDrinkResults(recipes.filter((r) => r.isPublic), "allNames");
+  assert.deepEqual(visible[1].choices.map((r) => r.id), ["small", "other"]);
+  assert.equal(visible[1].key, rows[0].key);
+  const singleBrand = groupDrinkResults(recipes.filter((r) => r.brand === "mega"), "allNames");
+  assert.deepEqual(singleBrand[0].choices.map((r) => r.id), ["large", "small"]);
+});
+
+test("bulk edit updates only changed fields on the right saved IDs, including hidden sizes", () => {
+  const saved = [
+    { id: "small", brand: "mega", mlPerServing: 300, sugarGPerServing: 4 },
+    { id: "large", brand: "메가커피", mlPerServing: 500, isPublic: false, sugarGPerServing: 9 },
+    { id: "generic", brand: null, mlPerServing: 350 },
+    { id: "other", brand: "starbucks", mlPerServing: 355, calorieKcalPerServing: 125 },
+  ];
+  const drafts = saved.map(existingVariant);
+  assert.deepEqual(prepareVariants(drafts, saved).edits, []);
+  drafts[0].sugarGPerServing = "4.5";
+  drafts[1].calorieKcalPerServing = "0";
+  drafts[3].mlPerServing = "360";
+  drafts.push({ ...newVariant(5, "이디야"), mlPerServing: "400" });
+  const result = prepareVariants(drafts, saved);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.variants.map((row) => row.brand), ["메가커피", "이디야"]);
+  assert.deepEqual(result.edits, [
+    { id: "small", changes: { sugarGPerServing: 4.5 } },
+    { id: "large", changes: { calorieKcalPerServing: 0 },
+      recalculate: { mlPerServing: 500, calorieKcalPerServing: 0 } },
+    { id: "other", changes: { mlPerServing: 360 },
+      recalculate: { mlPerServing: 360, calorieKcalPerServing: 125 } },
+  ]);
+});
+
+test("bulk validation permits existing same-brand sizes but rejects duplicates and invalid edits", () => {
+  const saved = [
+    { id: "one", brand: "mega", mlPerServing: 300 },
+    { id: "two", brand: "mega", mlPerServing: 450 },
+  ];
+  const drafts = saved.map(existingVariant);
+  assert.deepEqual(prepareVariants(drafts, saved).errors, []);
+  drafts[1].caffeineMgPerServing = "-1";
+  drafts.push({ ...newVariant(2, "메가커피"), mlPerServing: "500" });
+  const result = prepareVariants(drafts, saved);
+  assert.equal(result.errors.length, 2);
+  assert.match(result.errors[0], /2번.*카페인/);
+  assert.match(result.errors[1], /3번.*중복/);
+});
+
+test("sizes have independent nutrition, remain one search row and save the chosen size", () => {
+  const small = { ...newVariant(0, "mega"), sizeLabel: " S ", mlPerServing: "300",
+    caffeineMgPerServing: "100", calorieKcalPerServing: "140", sugarGPerServing: "10" };
+  const large = { ...small, id: 1, sizeLabel: "라지", mlPerServing: "600",
+    caffeineMgPerServing: "120", calorieKcalPerServing: "230", sugarGPerServing: "18" };
+  const { variants, errors } = prepareVariants([small, large]);
+  assert.deepEqual(errors, []);
+  const recipes = variants.map((v, index) => ({ ...v, id: String(index), name: "라떼" }));
+  const rows = groupDrinkResults(recipes, multiBrandNames(recipes));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].hideBrand, false);
+  assert.equal(rows[0].choices.length, 2);
+  const [first, second] = recipeSizes([...recipes].reverse(), recipes[0]);
+  assert.equal(sizeDescription(first), "S · 300mL");
+  assert.equal(sizeDescription(second), "라지 · 600mL");
+  assert.ok(matchesDrink(second, "메가 라떼 라지"));
+  const input = { ...second, drinkName: second.name, recipeBrand: second.brand,
+    drinkId: second.id, date: new Date(), consumedAt: new Date() };
+  const cup = buildEntryPayload({ ...input, unit: "cup", amount: 1 });
+  assert.equal(cup.drinkId, "1");
+  assert.equal(cup.sizeLabel, "라지");
+  assert.deepEqual([cup.totalMl, cup.totalCaffeineMg, cup.totalSugarG, cup.totalCalorieKcal], [600, 120, 18, 230]);
+  const half = buildEntryPayload({ ...input, unit: "ml", amount: 300 });
+  assert.deepEqual([half.totalCaffeineMg, half.totalSugarG, half.totalCalorieKcal], [60, 9, 115]);
+  assert.equal(buildEntryPayload({ ...input, unit: "cup", amount: 1, sizeLabel: "" }).sizeLabel, null);
+});
+
+test("size names are unique per brand and may be assigned to existing default recipes", () => {
+  const saved = [{ id: "a", brand: "mega", mlPerServing: 355 },
+    { id: "b", brand: "starbucks", mlPerServing: 355, sizeLabel: "Tall" }];
+  const [a, b] = saved.map(existingVariant);
+  a.sizeLabel = "Tall";
+  const size = { ...newVariant(2, "메가커피"), sizeSourceId: 0, sizeLabel: "Grande", mlPerServing: "473" };
+  const result = prepareVariants([a, size, b], saved);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.edits, [{ id: "a", changes: { sizeLabel: "Tall" } }]);
+  assert.deepEqual(result.sources, [undefined, 0]);
+  assert.ok(prepareVariants([a, { ...size, sizeLabel: " tall " }, b], saved).errors.length);
+  assert.deepEqual(duplicateBrands([size], saved), []);
+  assert.deepEqual(duplicateBrands([b], saved), ["스타벅스 Tall"]);
+  b.sizeLabel = "";
+  assert.deepEqual(prepareVariants([b], saved).edits[0].changes, { sizeLabel: null });
+});
+
+test("size choices stay within the same brand and drink and preserve the edited snapshot", () => {
+  const picked = { ...latte, id: "a", sizeLabel: "M", mlPerServing: 400 };
+  const choices = [ { ...picked, mlPerServing: 450 }, { ...picked, id: "b", sizeLabel: "S", mlPerServing: 300 },
+    { ...picked, id: "c", brand: "starbucks" }, { ...picked, id: "d", name: "아이스 라떼" } ];
+  assert.deepEqual(recipeSizes(choices, picked).map((r) => r.mlPerServing), [300, 400]);
+  assert.deepEqual(recipeSizes(choices, picked, "starbucks").map((r) => r.id), ["c"]);
+});
+
+test("search offers one choice per brand, with size selected only in the record form", () => {
+  const large = { ...latte, id: "large", sizeLabel: "L", mlPerServing: 600 };
+  const small = { ...latte, id: "small", name: "카페라떼", brand: "메가커피", sizeLabel: "S", mlPerServing: 300 };
+  const only = { ...other, id: "single", sizeLabel: "Tall", mlPerServing: 355 };
+  const recipes = [large, small, only];
+  const [row] = groupDrinkResults(recipes, multiBrandNames(recipes));
+  const choices = distinctBrandChoices(row.choices);
+  assert.equal(choices.length, 2);
+  assert.equal(distinctBrandChoices([large, small]).length, 1);
+  const { name, brand } = choices[0];
+  const pending = resolveSizeSelection(recipes, { name, brand });
+  assert.equal(pending.picked, null);
+  assert.deepEqual(pending.sizes.map((s) => s.id), ["small", "large"]);
+  assert.equal(resolveSizeSelection(recipes, pending.sizes[1]).picked, large);
+  assert.equal(resolveSizeSelection(recipes, { name, brand: only.brand }).picked, only);
+});
+
+test("size selection keeps snapshots and never picks an arbitrary default for common drinks", () => {
+  const saved = { id: "old", name: "라떼", brand: null, sizeLabel: "M", mlPerServing: 350 };
+  const otherSize = { ...saved, id: "large", sizeLabel: "L", mlPerServing: 500 };
+  const catalog = [{ ...saved, mlPerServing: 375 }, otherSize];
+  assert.equal(resolveSizeSelection(catalog, { name: "라떼", brand: "" }).picked, null);
+  assert.equal(resolveSizeSelection(catalog, saved).picked, saved);
+  assert.deepEqual(resolveSizeSelection([otherSize], saved).sizes, [saved, otherSize]);
 });

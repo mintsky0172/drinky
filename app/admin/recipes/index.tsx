@@ -1,4 +1,4 @@
-import { brandLabel } from "@/src/lib/recipeBrand";
+import { brandLabel, drinkNameKey, groupDrinkResults } from "@/src/lib/recipeBrand";
 import {
   FlatList,
   Image,
@@ -29,6 +29,8 @@ type RecipeItem = {
   id: string;
   name: string;
   brand?: string;
+  mlPerServing?: number;
+  sizeLabel?: string;
   category?: string;
   isPublic?: boolean;
   updatedAt?: any;
@@ -167,6 +169,7 @@ const AdminRecipesScreen = () => {
 
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<SortOption>("name");
 
   useEffect(() => {
@@ -198,6 +201,8 @@ const AdminRecipesScreen = () => {
           id: docSnap.id,
           name: data.name ?? "이름 없음",
           brand: data.brand ?? "",
+          mlPerServing: data.mlPerServing,
+          sizeLabel: data.sizeLabel,
           category: data.category ?? "",
           isPublic: data.isPublic ?? true,
           createdAt: data.createdAt,
@@ -235,6 +240,7 @@ const AdminRecipesScreen = () => {
 
         return (
           item.name.toLowerCase().includes(q) ||
+          item.sizeLabel?.toLowerCase().includes(q) ||
           (item.brand ?? "").toLowerCase().includes(q) ||
           getBrandLabel(item.brand).toLowerCase().includes(q)
         );
@@ -267,7 +273,7 @@ const AdminRecipesScreen = () => {
       }
     });
 
-    return sorted;
+    return groupDrinkResults(sorted, "allNames");
   }, [recipes, search, selectedCategory, visibilityFilter, sortBy]);
 
   const handleTogglePublic = async (item: RecipeItem) => {
@@ -285,6 +291,54 @@ const AdminRecipesScreen = () => {
     } finally {
       setTogglingId(null);
     }
+  };
+
+  const openEditor = (recipe: RecipeItem) => {
+    // Include hidden and filtered-out siblings, including legacy names with spaces.
+    const name = drinkNameKey(recipe.name);
+    const ids = recipes.filter((row) => drinkNameKey(row.name) === name).map((row) => row.id);
+    router.push({
+      pathname: "/admin/recipes/[id]",
+      params: { id: recipe.id, groupIds: JSON.stringify(ids) },
+    });
+  };
+
+  const renderRecipe = (recipe: RecipeItem, nested: boolean) => {
+    const brand = getBrandLabel(recipe.brand);
+    const visible = recipe.isPublic !== false;
+    return (
+      <View key={recipe.id} style={[styles.recipeRow, nested && styles.variantRow]}>
+        <Pressable
+          style={styles.recipeLink}
+          disabled={Boolean(reportIdParam)}
+          accessibilityRole="button"
+          onPress={() => openEditor(recipe)}
+        >
+          {!nested && (
+            <DrinkIcon iconKey={recipe.drinkIconKey} iconUrl={recipe.iconUrl} size={28} />
+          )}
+          <View style={styles.recipeMain}>
+            <AppText preset="h3" numberOfLines={1}>
+              {nested ? brand : recipe.name}
+            </AppText>
+            <AppText preset="caption" style={styles.recipeMeta}>
+              {!nested && `${brand} · `}{getCategoryLabel(recipe.category)}
+              {recipe.sizeLabel ? ` · ${recipe.sizeLabel}` : ""}
+              {recipe.mlPerServing ? ` · ${recipe.mlPerServing}mL` : ""}
+            </AppText>
+            <AppText preset="caption" style={styles.recipeMeta}>
+              {visible ? "공개" : "숨김"} · 수정일 {formatDate(recipe.updatedAt)}
+            </AppText>
+          </View>
+        </Pressable>
+        <Switch
+          accessibilityLabel={`${recipe.name} ${brand} 공개 여부`}
+          value={visible}
+          onValueChange={() => handleTogglePublic(recipe)}
+          disabled={togglingId === recipe.id}
+        />
+      </View>
+    );
   };
 
   if (loadingRole) {
@@ -322,7 +376,8 @@ const AdminRecipesScreen = () => {
     <SafeAreaView style={styles.safe}>
       <FlatList
         data={filteredRecipes}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(row) => row.key}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
@@ -489,71 +544,53 @@ const AdminRecipesScreen = () => {
             </AppText>
           </View>
         }
-        renderItem={({ item, index }) => (
-          <View
-            style={[
-              styles.menuCardRow,
-              index === filteredRecipes.length - 1 && styles.menuCardRowLast,
-            ]}
-          >
-            <Pressable
-              style={styles.recipeRow}
-              onPress={() => {
-                if (reportIdParam) return;
-
-                router.push({
-                  pathname: "/admin/recipes/[id]",
-                  params: { id: item.id },
-                });
-              }}
-            >
-              <View style={styles.recipeMain}>
-                <DrinkIcon
-                  iconKey={item.drinkIconKey}
-                  iconUrl={item.iconUrl}
-                  size={28}
-                />
-                <AppText preset="h3" numberOfLines={1}>
-                  {item.name}
-                </AppText>
-
-                <AppText preset="caption" style={styles.recipeMeta}>
-                  {getBrandLabel(item.brand)} /{" "}
-                  {getCategoryLabel(item.category)}
-                </AppText>
-
-              <View style={styles.footerRow}>
-                  <View
-                  style={[
-                    styles.publicBadge,
-                    item.isPublic === false
-                      ? styles.publicBadgeOff
-                      : styles.publicBadgeOn,
-                  ]}
-                >
-                  <AppText preset="body" style={styles.publicBadgeText}>
-                    {item.isPublic === false ? "숨김" : "공개"}
-                  </AppText>
-                </View>
-                <AppText preset="caption" style={styles.recipeMeta}>
-                  수정일: {formatDate(item.updatedAt)}
-                </AppText>
-              </View>
-              
-              </View>
-
-              <Switch
-                value={item.isPublic !== false}
-                onValueChange={() => handleTogglePublic(item)}
-                disabled={togglingId === item.id}
-              />
-            </Pressable>
-
-            {index < filteredRecipes.length - 1 ? (
-              <View style={styles.divider} />
-            ) : null}
-          </View>
-        )}
+        renderItem={({ item: group, index }) => {
+          const { item, choices, key } = group;
+          const expanded = expandedKey === key;
+          const publicCount = choices.filter((recipe) => recipe.isPublic !== false).length;
+          const last = index === filteredRecipes.length - 1;
+          return (
+            <View style={[styles.menuCardRow, last && styles.menuCardRowLast]}>
+              {choices.length === 1 ? renderRecipe(item, false) : (
+                <>
+                  <View style={styles.recipeRow}>
+                    <Pressable
+                      style={styles.recipeLink}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.name} 전체 영양 정보 수정`}
+                      onPress={() => reportIdParam
+                        ? setExpandedKey(expanded ? null : key)
+                        : openEditor(item)}
+                    >
+                      <DrinkIcon iconKey={item.drinkIconKey} iconUrl={item.iconUrl} size={28} />
+                      <View style={styles.recipeMain}>
+                        <AppText preset="h3" numberOfLines={1}>{item.name}</AppText>
+                        <AppText preset="caption" style={styles.recipeMeta}>
+                          레시피 {choices.length}개 · 공개 {publicCount}개 · 숨김 {choices.length - publicCount}개
+                        </AppText>
+                      </View>
+                    </Pressable>
+                    <Pressable
+                      style={styles.expandButton}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.name} 브랜드 목록`}
+                      accessibilityState={{ expanded }}
+                      onPress={() => setExpandedKey(expanded ? null : key)}
+                    >
+                      <Ionicons
+                        name={expanded ? "chevron-up" : "chevron-down"}
+                        size={18}
+                        color={COLORS.semantic.textSecondary}
+                      />
+                    </Pressable>
+                  </View>
+                  {expanded && choices.map((recipe) => renderRecipe(recipe, true))}
+                </>
+              )}
+              {!last && <View style={styles.divider} />}
+            </View>
+          );
+        }}
       />
     </SafeAreaView>
   );
@@ -745,34 +782,22 @@ const styles = StyleSheet.create({
     marginTop: 4,
     color: COLORS.semantic.textSecondary,
   },
-  publicBadge: {
-    alignSelf: "flex-start",
-    marginTop: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: COLORS.ui.border,
+  expandButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  recipeLink: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 6,
   },
-  publicBadgeOn: {
-    backgroundColor: "#EEF6FF",
-  },
-  publicBadgeOff: {
-    backgroundColor: "#FFF1F3",
-  },
-  publicBadgeText: {
-    color: COLORS.semantic.textSecondary,
+  variantRow: {
+    marginLeft: 40,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.ui.divider,
   },
   divider: {
     height: 1,
     backgroundColor: COLORS.ui.border,
     marginVertical: 10,
   },
-  footerRow: {
-    width:'100%',
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    alignItems: 'center',
-    gap: 10
-  }
 });

@@ -224,6 +224,7 @@ function buildOverviewFromEntries(entries: any[]) {
     const name = drinkLabel(
       (e.drinkName as string) ?? "알 수 없는 음료",
       (e.recipeSnapshot as { brand?: string } | null)?.brand,
+      typeof e.sizeLabel === "string" ? e.sizeLabel : null,
     );
     const unit = (e.unit as "cup" | "ml") ?? "cup";
     const servings = Number(e.servings ?? 0);

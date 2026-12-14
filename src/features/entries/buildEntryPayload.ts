@@ -140,7 +140,7 @@ export default function buildEntryPayload(
     updatedAt: serverTimestamp(),
     ...(input.drinkId ? { drinkId: input.drinkId } : {}),
     drinkName,
-    ...(input.sizeLabel ? { sizeLabel: input.sizeLabel } : {}),
+    sizeLabel: input.sizeLabel?.trim() || null,
     ...(input.iconKey ? { iconKey: input.iconKey } : { iconKey: "default" }),
     calendarIconUrl: input.calendarIconUrl?.trim() || null,
     recipeSnapshot: {

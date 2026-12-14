@@ -40,12 +40,12 @@ import { listGuestDailySummariesByDateRange } from "@/src/features/entries/repos
 import { getGuestGoals } from "@/src/features/entries/repositories/guestGoalsRepository";
 import type { EntryTopping } from "@/src/types/topping";
 import { hasUnknownToppingNutritiion } from "@/src/features/toppings/hasUnknownToppingNutrition";
-import { cert } from "firebase-admin/app";
 
 type EntryRecord = {
   id: string;
   dateKey: string;
   drinkName: string;
+  sizeLabel?: string | null;
   recipeSnapshot?: { brand?: string | null } | null;
   category?: string;
   totalMl?: number;
@@ -108,6 +108,7 @@ function toEntryRecord(raw: any): EntryRecord {
     totalSugarG: Number(raw.totalSugarG ?? 0),
     totalCalorieKcal: Number(raw.totalCalorieKcal ?? 0),
     isWaterOnly: Boolean(raw.isWaterOnly),
+    sizeLabel: raw.sizeLabel,
     recipeSnapshot: raw.recipeSnapshot ?? null,
     drinkId: raw.drinkId ?? null,
     drinkIconKey: raw.drinkIconKey ?? null,
@@ -405,6 +406,7 @@ function Calendar() {
             totalSugarG: Number(data.totalSugarG ?? 0),
             totalCalorieKcal: Number(data.totalCalorieKcal ?? 0),
             isWaterOnly: Boolean(data.isWaterOnly),
+            sizeLabel: data.sizeLabel,
             recipeSnapshot: data.recipeSnapshot ?? null,
             drinkId: data.drinkId ?? null,
             drinkIconKey: data.drinkIconKey ?? null,
@@ -1009,7 +1011,7 @@ function Calendar() {
                         />
                         <View style={styles.entryInfo}>
                           <AppText style={styles.entryName}>
-                            {drinkLabel(entry.drinkName, entry.recipeSnapshot?.brand)}
+                            {drinkLabel(entry.drinkName, entry.recipeSnapshot?.brand, entry.sizeLabel)}
                           </AppText>
                           <AppText style={styles.entryMeta}>
                             {amountText}
