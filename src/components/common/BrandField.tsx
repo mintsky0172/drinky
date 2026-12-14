@@ -4,7 +4,7 @@ import AppText from "../ui/AppText";
 import TextField from "../ui/TextField";
 import { COLORS } from "@/src/constants/colors";
 
-const BRAND_OPTIONS = [
+export const BRAND_OPTIONS = [
   "스타벅스",
   "메가커피",
   "컴포즈커피",
@@ -12,6 +12,7 @@ const BRAND_OPTIONS = [
   "공차",
   "우지커피",
   "투썸플레이스",
+  "이디야",
   "편의점/마트",
 ] as const;
 

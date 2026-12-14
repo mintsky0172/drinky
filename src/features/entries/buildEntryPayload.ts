@@ -69,20 +69,14 @@ function normalizeEntryTopping(item: EntryTopping): EntryTopping {
   };
 }
 
-export default function buildEntryPayload(
-  input: BuildEntryInput,
-): EntryWritePayload {
-  const drinkName = input.drinkName.trim();
-  if (!drinkName) {
-    throw new Error("DRINK_NAME_REQUIRED");
-  }
-
-  const amount = Number(input.amount);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new Error("AMOUNT_INVALID");
-  }
-
-  const unit = input.unit;
+export function calculateEntryNutrition(
+  input: Pick<BuildEntryInput,
+    "mlPerServing" | "caffeineMgPerServing" | "sugarGPerServing" | "calorieKcalPerServing"
+  >,
+  unit: Unit,
+  amount: number,
+  toppingNutrition: ReturnType<typeof calculateToppingNutrition>,
+) {
   const safeMlPerServing = toPositiveNumber(
     input.mlPerServing,
     DEFAULT_ML_PER_CUP,
@@ -90,9 +84,6 @@ export default function buildEntryPayload(
   const mlPerUnit = unit === "cup" ? safeMlPerServing : 1;
   const totalMl = Math.round(amount * mlPerUnit);
   const servingRatio = unit === "cup" ? amount : totalMl / safeMlPerServing;
-
-  const toppings = (input.toppings ?? []).map(normalizeEntryTopping);
-  const toppingNutrition = calculateToppingNutrition(toppings);
 
   const caffeinePerServing = toNonNegativeNumber(input.caffeineMgPerServing);
   const sugarPerServing = toNonNegativeNumber(input.sugarGPerServing);
@@ -107,6 +98,36 @@ export default function buildEntryPayload(
   const totalCalorieKcal = Math.round(
     caloriePerServing * servingRatio + toppingNutrition.calories,
   );
+
+  return {
+    safeMlPerServing, mlPerUnit, totalMl,
+    caffeinePerServing, sugarPerServing, caloriePerServing,
+    totalCaffeineMg, totalSugarG, totalCalorieKcal,
+  };
+}
+
+export default function buildEntryPayload(
+  input: BuildEntryInput,
+): EntryWritePayload {
+  const drinkName = input.drinkName.trim();
+  if (!drinkName) {
+    throw new Error("DRINK_NAME_REQUIRED");
+  }
+
+  const amount = Number(input.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("AMOUNT_INVALID");
+  }
+
+  const unit = input.unit;
+  const toppings = (input.toppings ?? []).map(normalizeEntryTopping);
+  const toppingNutrition = calculateToppingNutrition(toppings);
+
+  const {
+    safeMlPerServing, mlPerUnit, totalMl,
+    caffeinePerServing, sugarPerServing, caloriePerServing,
+    totalCaffeineMg, totalSugarG, totalCalorieKcal,
+  } = calculateEntryNutrition(input, unit, amount, toppingNutrition);
 
   const rawMemo = input.memo?.trim() ?? "";
   const rawBrandLabel = input.brandLabel?.trim() ?? "";

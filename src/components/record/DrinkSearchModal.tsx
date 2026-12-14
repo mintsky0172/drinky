@@ -1,6 +1,8 @@
-import { drinkLabel, matchesDrink } from "@/src/lib/recipeBrand";
+import { brandKey, brandLabel, groupDrinkResults, matchesDrink, multiBrandNames } from "@/src/lib/recipeBrand";
 import {
+  Keyboard,
   Modal,
+  ScrollView,
   Pressable,
   StyleSheet,
   Text,
@@ -27,9 +29,12 @@ export type SearchableDrinkItem = {
   createdAtMs?: number;
   popularityScore?: number;
   brand?: string | null;
+  mlPerServing?: number;
 };
 
 type Props = {
+  title?: string;
+  brandFilter?: string | null;
   visible: boolean;
   query: string;
   items: SearchableDrinkItem[];
@@ -61,6 +66,8 @@ const SORT_OPTIONS: { key: SortMode; label: string }[] = [
 ];
 
 const DrinkSearchModal = ({
+  title = "음료 검색",
+  brandFilter = null,
   visible,
   query,
   items,
@@ -72,6 +79,15 @@ const DrinkSearchModal = ({
   const [sortMode, setSortMode] = useState<SortMode>("name");
   const [sortSelectOpen, setSortSelectOpen] = useState(false);
 
+  const [choiceKey, setChoiceKey] = useState<string | null>(null);
+  const multiple = useMemo(() => multiBrandNames(items), [items]);
+  const available = useMemo(
+    () => brandFilter === null
+      ? items
+      : items.filter((item) => brandKey(item.brand) === brandFilter),
+    [items, brandFilter],
+  );
+
   const categoryLabel = (category: string) => {
     if (category === "all") return "전체";
     return CATEGORY_LABELS[category] ?? category;
@@ -79,15 +95,16 @@ const DrinkSearchModal = ({
 
   const categories = useMemo(() => {
     const raw = Array.from(
-      new Set(items.map((item) => item.category).filter(Boolean)),
+      new Set(available.map((item) => item.category).filter(Boolean)),
     ) as string[];
     const sorted = raw.sort((a, b) =>
       categoryLabel(a).localeCompare(categoryLabel(b), "ko"),
     );
     return ["all", ...sorted];
-  }, [items]);
+  }, [available]);
 
   useEffect(() => {
+    setChoiceKey(null);
     if (!visible) return;
     setSelectedCategory("all");
     setSortMode("name");
@@ -108,7 +125,7 @@ const DrinkSearchModal = ({
       return a.name.localeCompare(b.name, "ko");
     };
 
-    return items
+    const sorted = available
       .filter((item) => {
         const inCategory =
           selectedCategory === "all" || item.category === selectedCategory;
@@ -118,14 +135,25 @@ const DrinkSearchModal = ({
         return matchesDrink(item, q);
       })
       .sort(compareBySort);
-  }, [items, query, selectedCategory, sortMode]);
+    return groupDrinkResults(sorted, multiple);
+  }, [available, multiple, query, selectedCategory, sortMode]);
+
+  const choosing = choiceKey ? filtered.find((row) => row.key === choiceKey) : undefined;
+  const close = () => choosing ? setChoiceKey(null) : onClose();
 
   const renderItem = ({
-    item,
+    item: { item, choices, key, hideBrand },
     index,
-  }: ListRenderItemInfo<SearchableDrinkItem>) => (
+  }: ListRenderItemInfo<(typeof filtered)[number]>) => (
     <View>
-      <Pressable style={styles.row} onPress={() => onPick(item)}>
+      <Pressable
+        style={styles.row}
+        onPress={() => {
+          if (choices.length === 1) return onPick(item);
+          Keyboard.dismiss();
+          setChoiceKey(key);
+        }}
+      >
         <DrinkIcon
           iconKey={
             item.drinkIconKey && item.drinkIconKey in DRINK_ICONS
@@ -137,12 +165,17 @@ const DrinkSearchModal = ({
         />
         <Text
           style={styles.rowText}
-          numberOfLines={2}
+          numberOfLines={hideBrand ? 1 : 2}
           ellipsizeMode="tail"
           lineBreakStrategyIOS="hangul-word"
         >
-          {drinkLabel(item.name, item.brand)}
+          {item.name}
         </Text>
+        {!hideBrand && item.brand?.trim() ? (
+          <Text style={styles.rowBrand} numberOfLines={1}>
+            {brandLabel(item.brand)}
+          </Text>
+        ) : null}
       </Pressable>
       {index < filtered.length - 1 ? <View style={styles.sep} /> : null}
     </View>
@@ -153,20 +186,20 @@ const DrinkSearchModal = ({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={close}
     >
-      <Pressable style={styles.overlay} onPress={onClose} />
+      <Pressable style={styles.overlay} onPress={close} />
 
       <View style={styles.panel}>
         <View style={styles.topBar}>
-          <Text style={styles.title}>음료 검색</Text>
+          <Text style={styles.title} numberOfLines={1}>{title}</Text>
           <View style={styles.topBarRight}>
             <Text style={styles.lengthText}>
               {query.trim().length > 0
                 ? `검색 결과 ${filtered.length}개`
                 : selectedCategory !== "all"
                   ? `카테고리 결과 ${filtered.length}개`
-                  : `총 ${items.length}개`}
+                  : `총 ${filtered.length}개`}
             </Text>
             <Pressable
               style={styles.sortSelect}
@@ -188,7 +221,7 @@ const DrinkSearchModal = ({
         <View style={styles.searchInputWrap}>
           {!query ? (
             <Text pointerEvents="none" style={styles.searchPlaceholder}>
-              음료 이름이나 브랜드를 검색해 주세요
+              음료명 또는 브랜드 검색
             </Text>
           ) : null}
           <TextField
@@ -213,7 +246,7 @@ const DrinkSearchModal = ({
         <View style={styles.listSection}>
           <FlashList
             data={filtered}
-            keyExtractor={(item) => item.id}
+            keyExtractor={(row) => row.key}
             renderItem={renderItem}
             style={styles.list}
             contentContainerStyle={styles.listContent}
@@ -263,6 +296,39 @@ const DrinkSearchModal = ({
           />
         </View>
       </View>
+
+      {choosing && (
+        <View style={styles.choiceOverlay} accessibilityViewIsModal>
+          <Pressable style={styles.overlay} onPress={close} />
+          <View style={styles.choiceCard}>
+            <View style={styles.topBar}>
+              <Text style={styles.title} numberOfLines={1}>
+                {choosing.item.name} · 브랜드 선택
+              </Text>
+              <Pressable accessibilityLabel="닫기" hitSlop={10} onPress={close}>
+                <Ionicons name="close" size={20} color={COLORS.semantic.textPrimary} />
+              </Pressable>
+            </View>
+            <ScrollView>
+              {choosing.choices.map((choice) => (
+                <Pressable
+                  key={choice.id}
+                  style={styles.row}
+                  onPress={() => {
+                    setChoiceKey(null);
+                    onPick(choice);
+                  }}
+                >
+                  <Text style={styles.rowText}>{brandLabel(choice.brand) || "공통"}</Text>
+                  {choice.mlPerServing ? (
+                    <Text style={styles.rowBrand}>{choice.mlPerServing}mL</Text>
+                  ) : null}
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      )}
 
       <Modal
         transparent
@@ -327,6 +393,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.ui.border,
   },
   title: {
+    flexShrink: 1,
     ...TYPOGRAPHY.preset.h3,
     color: COLORS.semantic.textPrimary,
   },
@@ -365,7 +432,7 @@ const styles = StyleSheet.create({
   },
   searchPlaceholder: {
     position: "absolute",
-    top: 13,
+    top: 10,
     left: 42,
     right: 12,
     zIndex: 1,
@@ -430,6 +497,17 @@ const styles = StyleSheet.create({
   categoryChipTextActive: {
     color: COLORS.semantic.textPrimary,
   },
+  choiceOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: "center",
+    paddingHorizontal: 32,
+  },
+  choiceCard: {
+    maxHeight: "65%",
+    borderRadius: 18,
+    padding: 18,
+    backgroundColor: COLORS.base.creamPaper,
+  },
   selectOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "transparent",
@@ -474,6 +552,13 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     flexShrink: 1,
+  },
+  rowBrand: {
+    ...TYPOGRAPHY.preset.caption,
+    color: COLORS.semantic.textPrimary,
+    opacity: 0.6,
+    textAlign: "right",
+    maxWidth: "35%",
   },
   sep: {
     height: 1,

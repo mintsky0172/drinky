@@ -1,0 +1,817 @@
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from "react-native";
+import React, { useRef, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useAuth } from "@/src/providers/AuthProvider";
+import { DuplicateRecipeError, saveRecipes, type Recipe } from "@/src/lib/admin/adminApi";
+import {
+  existingVariant,
+  newVariant,
+  nutritionFields,
+  prepareVariants,
+  type VariantDraft,
+} from "@/src/features/admin/recipeVariants";
+import Toast from "react-native-toast-message";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import { COLORS } from "@/src/constants/colors";
+import AppText from "@/src/components/ui/AppText";
+import IconSelectField from "@/src/components/common/IconSelectField";
+import Input from "@/src/components/ui/Input";
+import IconPickerModal from "@/src/components/home/IconPickerModal";
+import DrinkIcon from "@/src/components/common/DrinkIcon";
+import IngredientIcon from "@/src/components/common/IngredientIcon";
+import ToggleRow from "@/src/components/common/ToggleRow";
+import {
+  DRINK_ICONS,
+  INGREDIENT_ICONS,
+  type DrinkIconKey,
+  type IngredientIconKey,
+} from "@/src/constants/icons";
+import BrandField, { BRAND_OPTIONS } from "@/src/components/common/BrandField";
+import * as ImagePicker from "expo-image-picker";
+
+const brandOptions = ["공통", ...BRAND_OPTIONS];
+
+const CATEGORY_OPTIONS = [
+  { value: "other", label: "기타" },
+  { value: "latte", label: "라떼" },
+  { value: "water", label: "물" },
+  { value: "shake", label: "쉐이크" },
+  { value: "smoothie", label: "스무디" },
+  { value: "ade", label: "에이드" },
+  { value: "milk", label: "우유" },
+  { value: "juice", label: "주스" },
+  { value: "tea", label: "차" },
+  { value: "coffee", label: "커피" },
+  { value: "carbonated", label: "탄산" },
+  { value: "frappe", label: "프라페" },
+] as const;
+
+async function pickIconImage() {
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    // 시스템 크롭 화면은 PNG의 투명 영역을 흰색으로 평면화할 수 있어요.
+    // 원본을 그대로 받아야 알파 채널이 보존됩니다.
+    allowsEditing: false,
+    aspect: [1, 1],
+    quality: 1,
+  });
+
+  if (result.canceled) return null;
+
+  return result.assets[0].uri;
+}
+
+const RecipeFormScreen = ({ original }: { original?: Recipe }) => {
+  const router = useRouter();
+  const { user } = useAuth();
+  const params = useLocalSearchParams<{
+    reportId?: string;
+    prefillBrand?: string;
+    prefillName?: string;
+  }>();
+  const reportId = Array.isArray(params.reportId)
+    ? params.reportId[0]
+    : params.reportId;
+
+  const [saving, setSaving] = useState(false);
+
+  const [name, setName] = useState(original?.name ?? params.prefillName ?? "");
+  const nextId = useRef(1);
+  const [drafts, setDrafts] = useState(() => [
+    original ? existingVariant(original) : newVariant(0, params.prefillBrand),
+  ]);
+  const updateDraft = (id: number, patch: Partial<VariantDraft>) => {
+    setDrafts((rows) => rows.map((row) => row.id === id ? { ...row, ...patch } : row));
+  };
+  const [category, setCategory] = useState<string>(original?.category ?? "other");
+  const [drinkIconKey, setDrinkIconKey] = useState(original?.drinkIconKey ?? "");
+  const [pendingDrinkIconUri, setPendingDrinkIconUri] = useState<string | null>(
+    null,
+  );
+  const [calendarIconKey, setCalendarIconKey] = useState(original?.calendarIconKey ?? "");
+  const [pendingIngredientIconUri, setPendingIngredientIconUri] = useState<
+    string | null
+  >(null);
+  const [isWaterOnly, setIsWaterOnly] = useState(original?.isWaterOnly ?? false);
+  const [isPublic, setIsPublic] = useState(original?.isPublic ?? true);
+
+  const [aliases, setAliases] = useState<string[]>(original?.aliases ?? []);
+  const [searchKeywords, setSearchKeywords] = useState<string[]>(original?.searchKeywords ?? []);
+  const [tags, setTags] = useState<string[]>(original?.tags ?? []);
+  const [iconPickerTarget, setIconPickerTarget] = useState<
+    "drink" | "ingredient" | null
+  >(null);
+
+  const [attempted, setAttempted] = useState(false);
+  const { variants, errors: validationErrors, warnings: validationWarnings } =
+    prepareVariants(drafts);
+  if (!name.trim()) validationErrors.push("음료명을 입력해 주세요.");
+  if (!drinkIconKey && !pendingDrinkIconUri && !original?.iconUrl) {
+    validationErrors.push("음료 아이콘 또는 커스텀 아이콘을 선택해 주세요.");
+  }
+  if (!calendarIconKey && !pendingIngredientIconUri && !original?.ingredientIconUrl) {
+    validationErrors.push("재료 아이콘 또는 커스텀 아이콘을 선택해 주세요.");
+  }
+  if (isWaterOnly && category !== "water") {
+    validationWarnings.push("수분 섭취로 인정되는데 카테고리가 물이 아니에요.");
+  }
+  const canSave = !validationErrors.length && !saving;
+
+  const saveLabel = original
+    ? drafts.length > 1
+      ? `저장하고 브랜드 ${drafts.length - 1}개 추가`
+      : "저장하기"
+    : `레시피 ${drafts.length}개 추가하기`;
+
+  const handleSave = async () => {
+    setAttempted(true);
+    if (!user || !canSave) return;
+    try {
+      setSaving(true);
+      const shared = {
+        name: name.trim(),
+        category,
+        drinkIconKey: drinkIconKey.trim(),
+        calendarIconKey: calendarIconKey.trim(),
+        ...(original?.iconUrl && { iconUrl: original.iconUrl }),
+        ...(original?.ingredientIconUrl && { ingredientIconUrl: original.ingredientIconUrl }),
+        isWaterOnly,
+        isPublic,
+        normalizedName: name.replace(/\s/g, ""),
+        aliases,
+        searchKeywords,
+        tags,
+      };
+      const recalculated = await saveRecipes(
+        variants.map((variant) => ({ ...shared, ...variant })),
+        user.uid,
+        {
+          original,
+          drinkUri: pendingDrinkIconUri,
+          ingredientUri: pendingIngredientIconUri,
+          reportId,
+        },
+      );
+      Toast.show({
+        type: recalculated === null ? "error" : "success",
+        text1: recalculated === null
+          ? "레시피는 저장했지만 이전 기록의 칼로리를 갱신하지 못했어요"
+          : original
+            ? drafts.length > 1
+              ? `레시피를 저장하고 브랜드 ${drafts.length - 1}개를 추가했어요`
+              : "레시피를 저장했어요"
+            : `레시피 ${variants.length}개를 추가했어요`,
+        ...(recalculated && { text2: `이전 기록 ${recalculated}건의 칼로리를 갱신했어요.` }),
+      });
+      router.back();
+    } catch (error) {
+      Toast.show({
+        type: "error",
+        text1: error instanceof DuplicateRecipeError
+          ? error.message
+          : "저장에 실패했어요. 다시 시도해 주세요.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePickDrinkCustomIcon = async () => {
+    const uri = await pickIconImage();
+    if (!uri) return;
+    setPendingDrinkIconUri(uri);
+  };
+
+  const handlePickIngredientCustomIcon = async () => {
+    const uri = await pickIconImage();
+    if (!uri) return;
+    setPendingIngredientIconUri(uri);
+  };
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <KeyboardAvoidingView
+        style={styles.safe}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+          <View style={styles.headerRow}>
+            <Pressable onPress={() => router.back()} hitSlop={8}>
+              <Ionicons
+                name="chevron-back"
+                size={22}
+                color={COLORS.semantic.textPrimary}
+              />
+            </Pressable>
+
+            <AppText preset="h1">{original ? "레시피 수정" : "새 레시피 추가"}</AppText>
+
+            <View style={{ width: 22 }} />
+          </View>
+
+          <View style={styles.sectionCard}>
+            <AppText preset="h2" style={styles.sectionTitle}>
+              기본 정보
+            </AppText>
+
+            <Input label="음료명" value={name} onChangeText={setName} />
+            <IconSelectField
+              label="음료 아이콘"
+              value={drinkIconKey}
+              placeholder="음료 아이콘을 선택해 주세요"
+              icon={
+                <DrinkIcon
+                  iconKey={resolveOptionalDrinkIconKey(drinkIconKey)}
+                  iconUrl={pendingDrinkIconUri ?? original?.iconUrl}
+                  size={28}
+                />
+              }
+              onPress={() => setIconPickerTarget("drink")}
+            />
+            <UploadIconField
+              label="커스텀 음료 아이콘"
+              status={
+                pendingDrinkIconUri
+                  ? "새 이미지가 선택됐어요. 저장하면 업로드돼요."
+                  : original?.iconUrl
+                    ? "등록된 이미지를 새 브랜드에도 사용해요."
+                    : "기본 로컬 아이콘 대신 사용할 이미지를 업로드할 수 있어요."
+              }
+              onPress={handlePickDrinkCustomIcon}
+            />
+            <IconSelectField
+              label="재료 아이콘"
+              value={calendarIconKey}
+              placeholder="재료 아이콘을 선택해 주세요"
+              icon={
+                <IngredientIcon
+                  iconKey={resolveIngredientIconKey(calendarIconKey)}
+                  iconUrl={pendingIngredientIconUri ?? original?.ingredientIconUrl}
+                  size={28}
+                />
+              }
+              onPress={() => setIconPickerTarget("ingredient")}
+            />
+            <UploadIconField
+              label="커스텀 재료 아이콘"
+              status={
+                pendingIngredientIconUri
+                  ? "새 이미지가 선택됐어요. 저장하면 업로드돼요."
+                  : original?.ingredientIconUrl
+                    ? "등록된 이미지를 새 브랜드에도 사용해요."
+                    : "기본 로컬 아이콘 대신 사용할 이미지를 업로드할 수 있어요."
+              }
+              onPress={handlePickIngredientCustomIcon}
+            />
+          </View>
+
+          <View style={styles.sectionCard}>
+            <AppText preset="h2" style={styles.sectionTitle}>
+              카테고리
+            </AppText>
+
+            <View style={styles.chipWrap}>
+              {CATEGORY_OPTIONS.map((option) => {
+                const selected = category === option.value;
+
+                return (
+                  <Pressable
+                    key={option.value}
+                    style={[styles.chip, selected && styles.chipActive]}
+                    onPress={() => setCategory(option.value)}
+                  >
+                    <AppText
+                      preset="body"
+                      style={[
+                        styles.chipText,
+                        selected && styles.chipTextActive,
+                      ]}
+                    >
+                      {option.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.sectionCard}>
+            <AppText preset="h2" style={styles.sectionTitle}>
+              브랜드별 영양 정보
+            </AppText>
+            <AppText preset="caption" style={styles.inputLabel}>
+              브랜드마다 1회 제공량과 영양 정보를 입력하세요. 브랜드가 없으면 공통을 선택하세요. 비워 둔 카페인, 당류, 칼로리는 0으로 저장돼요.
+            </AppText>
+            {drafts.map((draft, index) => (
+              <View key={draft.id} style={styles.variant}>
+                <View style={styles.headerRow}>
+                  <AppText preset="h3" numberOfLines={1} style={styles.variantTitle}>
+                    {original ? (index === 0 ? "기존 · " : `추가 ${index} · `) : `${index + 1}. `}{draft.brand.trim() || "브랜드 선택"}
+                  </AppText>
+                  {drafts.length > 1 && (!original || index > 0) && (
+                    <Pressable
+                      disabled={saving}
+                      accessibilityLabel={`${index + 1}번 브랜드 삭제`}
+                      hitSlop={8}
+                      onPress={() => setDrafts((rows) => rows.filter((row) => row.id !== draft.id))}
+                    >
+                      <AppText preset="body" style={styles.removeText}>삭제</AppText>
+                    </Pressable>
+                  )}
+                </View>
+                <BrandField
+                  options={brandOptions}
+                  value={draft.brand}
+                  onChangeText={(brand) => updateDraft(draft.id, { brand })}
+                />
+                <View style={styles.nutritionGrid}>
+                  {nutritionFields.map(([field, label]) => (
+                    <View key={field} style={styles.nutritionCell}>
+                      <Input
+                        label={label}
+                        value={draft[field]}
+                        onChangeText={(value) => updateDraft(draft.id, { [field]: value })}
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ))}
+            <Pressable
+              style={styles.addBrand}
+              disabled={saving}
+              onPress={() => {
+                const draft = newVariant(nextId.current++);
+                setDrafts((rows) => [...rows, draft]);
+              }}
+            >
+              <Ionicons name="add" size={18} color={COLORS.semantic.textPrimary} />
+              <AppText preset="body">브랜드 추가</AppText>
+            </Pressable>
+          </View>
+
+          <View style={styles.sectionCard}>
+            <AppText preset="h2" style={styles.sectionTitle}>
+              기타 설정
+            </AppText>
+
+            <ToggleRow
+              label="수분 섭취로 계산"
+              value={isWaterOnly}
+              onValueChange={setIsWaterOnly}
+            />
+            <ToggleRow
+              label="공개 상태"
+              value={isPublic}
+              onValueChange={setIsPublic}
+            />
+          </View>
+
+          <View style={styles.sectionCard}>
+            <AppText preset="h2" style={styles.sectionTitle}>
+              검색용 필드
+            </AppText>
+
+            <ChipInput
+              label="동의어"
+              values={aliases}
+              onChangeValues={setAliases}
+              placeholder="입력 후 엔터 또는 쉼표"
+            />
+            <ChipInput
+              label="검색 키워드"
+              values={searchKeywords}
+              onChangeValues={setSearchKeywords}
+              placeholder="입력 후 엔터 또는 쉼표"
+            />
+            <ChipInput
+              label="태그"
+              values={tags}
+              onChangeValues={setTags}
+              placeholder="입력 후 엔터 또는 쉼표"
+            />
+          </View>
+
+          {attempted && validationErrors.length > 0 ? (
+            <View style={styles.validationBoxError}>
+              <AppText preset="caption" style={styles.validationBoxTitleError}>
+                저장 전에 확인해 주세요
+              </AppText>
+
+              {validationErrors.map((message) => (
+                <AppText
+                  key={message}
+                  preset="body"
+                  style={styles.validationBoxText}
+                >
+                  • {message}
+                </AppText>
+              ))}
+            </View>
+          ) : null}
+
+          {validationWarnings.length > 0 ? (
+            <View style={styles.validationBoxWarning}>
+              <AppText
+                preset="caption"
+                style={styles.validationBoxTitleWarning}
+              >
+                참고하면 좋은 항목
+              </AppText>
+
+              {validationWarnings.map((message) => (
+                <AppText
+                  key={message}
+                  preset="body"
+                  style={styles.validationBoxText}
+                >
+                  • {message}
+                </AppText>
+              ))}
+            </View>
+          ) : null}
+
+          <Pressable
+            style={[
+              styles.saveButton,
+              !canSave && styles.saveButtonInactive,
+              saving && styles.saveButtonDisabled,
+            ]}
+            onPress={handleSave}
+            disabled={saving}
+          >
+            <AppText preset="h2">{saving ? "저장 중..." : saveLabel}</AppText>
+          </Pressable>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {iconPickerTarget === "drink" ? (
+        <IconPickerModal
+          visible
+          type="drink"
+          sortOrder="latest"
+          selectedKey={resolveDrinkIconKey(drinkIconKey)}
+          onSelect={(key) => {
+            setDrinkIconKey(key);
+            setIconPickerTarget(null);
+          }}
+          onClose={() => setIconPickerTarget(null)}
+          onResetToDefault={() => {
+            setDrinkIconKey("");
+            setIconPickerTarget(null);
+          }}
+          title="음료 아이콘 선택"
+          subtitle="이 음료를 가장 잘 나타내는 아이콘을 골라 주세요."
+        />
+      ) : iconPickerTarget === "ingredient" ? (
+        <IconPickerModal
+          visible
+          type="ingredient"
+          selectedKey={resolveIngredientIconKey(calendarIconKey)}
+          onSelect={(key) => {
+            setCalendarIconKey(key);
+            setIconPickerTarget(null);
+          }}
+          onClose={() => setIconPickerTarget(null)}
+          onResetToDefault={() => {
+            setCalendarIconKey("");
+            setIconPickerTarget(null);
+          }}
+          title="재료 아이콘 선택"
+          subtitle="달력과 홈에서 보여줄 대표 아이콘을 골라 주세요."
+        />
+      ) : null}
+    </SafeAreaView>
+  );
+};
+
+export default RecipeFormScreen;
+
+function splitCommaText(text: string) {
+  return text
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+function uniqueValues(values: string[]) {
+  return Array.from(new Set(values.map((v) => v.trim()).filter(Boolean)));
+}
+
+function ChipInput({
+  label,
+  values,
+  onChangeValues,
+  placeholder,
+}: {
+  label: string;
+  values: string[];
+  onChangeValues: (values: string[]) => void;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState("");
+
+  const commitDraft = () => {
+    const next = uniqueValues([...values, ...splitCommaText(draft)]);
+    if (next.length !== values.length) {
+      onChangeValues(next);
+    }
+    setDraft("");
+  };
+
+  const handleChangeText = (text: string) => {
+    if (text.includes(",") || text.includes("\n")) {
+      const parts = splitCommaText(text.replace(/\n/g, ","));
+      if (parts.length > 0) {
+        onChangeValues(uniqueValues([...values, ...parts]));
+      }
+      setDraft("");
+      return;
+    }
+    setDraft(text);
+  };
+
+  return (
+    <View style={styles.inputGroup}>
+      <AppText preset="caption" style={styles.inputLabel}>
+        {label}
+      </AppText>
+
+      <View style={styles.chipInputWrap}>
+        {values.length > 0 ? (
+          <View style={styles.valueChipWrap}>
+            {values.map((value) => (
+              <View key={value} style={styles.valueChip}>
+                <AppText preset="caption" style={styles.valueChipText}>
+                  {value}
+                </AppText>
+                <Pressable
+                  hitSlop={8}
+                  onPress={() =>
+                    onChangeValues(values.filter((item) => item !== value))
+                  }
+                >
+                  <Ionicons
+                    name="close"
+                    size={14}
+                    color={COLORS.semantic.textSecondary}
+                  />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        <TextInput
+          value={draft}
+          onChangeText={handleChangeText}
+          onBlur={commitDraft}
+          onSubmitEditing={commitDraft}
+          blurOnSubmit={false}
+          placeholder={placeholder}
+          placeholderTextColor={COLORS.semantic.textSecondary}
+          style={styles.input}
+          returnKeyType="done"
+        />
+      </View>
+    </View>
+  );
+}
+
+function UploadIconField({
+  label,
+  status,
+  onPress,
+}: {
+  label: string;
+  status: string;
+  onPress: () => void;
+}) {
+  return (
+    <View style={styles.inputGroup}>
+      <AppText preset="caption" style={styles.inputLabel}>
+        {label}
+      </AppText>
+
+      <Pressable style={styles.iconUploadField} onPress={onPress}>
+        <View style={styles.iconUploadTextWrap}>
+          <AppText preset="body" style={styles.iconUploadTitle}>
+            이미지 선택
+          </AppText>
+          <AppText preset="caption" style={styles.iconUploadHint}>
+            {status}
+          </AppText>
+        </View>
+        <Ionicons
+          name="image-outline"
+          size={18}
+          color={COLORS.semantic.textSecondary}
+        />
+      </Pressable>
+    </View>
+  );
+}
+
+function resolveDrinkIconKey(key?: string): DrinkIconKey {
+  return key && key in DRINK_ICONS ? (key as DrinkIconKey) : "ice_americano";
+}
+
+function resolveOptionalDrinkIconKey(key?: string): DrinkIconKey | null {
+  return key && key in DRINK_ICONS ? (key as DrinkIconKey) : null;
+}
+
+function resolveIngredientIconKey(key?: string): IngredientIconKey {
+  return key && key in INGREDIENT_ICONS
+    ? (key as IngredientIconKey)
+    : "default";
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+  },
+  container: {
+    paddingHorizontal: 20,
+    paddingTop: 64,
+    paddingBottom: 28,
+    gap: 14,
+  },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerRow: {
+    height: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  sectionCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.base.white,
+    padding: 16,
+  },
+  variant: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.ui.border,
+    marginTop: 8,
+    paddingTop: 6,
+  },
+  nutritionGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+  },
+  nutritionCell: { width: "48%" },
+  variantTitle: { flex: 1, marginRight: 12 },
+  removeText: { color: "#B24A4A" },
+  addBrand: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    gap: 4,
+  },
+  sectionTitle: {
+    marginBottom: 12,
+  },
+  inputGroup: {
+    marginBottom: 12,
+  },
+  inputLabel: {
+    marginBottom: 6,
+    color: COLORS.semantic.textSecondary,
+  },
+  input: {
+    minHeight: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.semantic.surface,
+    paddingHorizontal: 12,
+    color: COLORS.semantic.textPrimary,
+    fontFamily: "Iseoyun",
+  },
+  chipInputWrap: {
+    gap: 8,
+  },
+  chipWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  valueChipWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  valueChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.base.warmBeige,
+    alignSelf: "flex-start",
+  },
+  valueChipText: {
+    color: COLORS.semantic.textSecondary,
+  },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.base.warmBeige,
+  },
+  chipActive: {
+    backgroundColor: COLORS.semantic.primary,
+  },
+  chipText: {
+    color: COLORS.semantic.textSecondary,
+  },
+  chipTextActive: {
+    color: COLORS.base.creamPaper,
+  },
+  iconUploadField: {
+    minHeight: 56,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.semantic.surface,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  iconUploadTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  iconUploadTitle: {
+    color: COLORS.semantic.textPrimary,
+  },
+  iconUploadHint: {
+    color: COLORS.semantic.textSecondary,
+  },
+  saveButton: {
+    height: 50,
+    borderRadius: 16,
+    backgroundColor: COLORS.base.warmBeige,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  saveButtonInactive: {
+    opacity: 0.7,
+  },
+  saveButtonDisabled: {
+    opacity: 0.45,
+  },
+  validationBoxError: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E7B6B6",
+    backgroundColor: "#FFF4F4",
+    padding: 12,
+    gap: 4,
+  },
+  validationBoxWarning: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E6D4A8",
+    backgroundColor: "#FFF9EC",
+    padding: 12,
+    gap: 4,
+  },
+  validationBoxTitleError: {
+    color: "#B24A4A",
+    marginBottom: 2,
+  },
+  validationBoxTitleWarning: {
+    color: "#8A6A1F",
+    marginBottom: 2,
+  },
+  validationBoxText: {
+    color: COLORS.semantic.textSecondary,
+  },
+});

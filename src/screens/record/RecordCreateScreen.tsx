@@ -1,4 +1,4 @@
-import { drinkLabel, brandKey } from "@/src/lib/recipeBrand";
+import { brandKey, brandLabel, brandOptions, recipesForBrand } from "@/src/lib/recipeBrand";
 import {
   Alert,
   Modal,
@@ -27,7 +27,9 @@ import { TYPOGRAPHY } from "@/src/constants/typography";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import buildEntryPayload from "@/src/lib/entries/buildEntryPayload";
+import buildEntryPayload, {
+  calculateEntryNutrition,
+} from "@/src/features/entries/buildEntryPayload";
 import {
   saveEntry,
   getEntryById,
@@ -393,6 +395,8 @@ const RecordCreateScreen = () => {
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [brandOpen, setBrandOpen] = useState(false);
+  const [searchBrand, setSearchBrand] = useState<string | null>(null);
   const [recipeItems, setRecipeItems] = useState<Item[]>([]);
   const [selected, setSelected] = useState<Item | null>(null);
   // Legacy records did not save the brand. Only the original ID can supply it.
@@ -405,6 +409,9 @@ const RecordCreateScreen = () => {
   }, [selected, recipeItems]);
   const [entryHistory, setEntryHistory] = useState<any[]>([]);
 
+  const brands = useMemo(() => brandOptions(recipeItems, picked), [recipeItems, picked]);
+  const currentBrand = picked ? brandKey(picked.brand) : null;
+
   // 폼 상태
   const [date, setDate] = useState<Date>(initialSelectedDate);
   const [consumedAt, setConsumedAt] = useState<Date>(() =>
@@ -414,7 +421,7 @@ const RecordCreateScreen = () => {
   const [location, setLocation] = useState<string>("");
 
   const [servings, setServings] = useState<string>("1");
-  const [unit, setUnit] = useState<string>("cup");
+  const [unit, setUnit] = useState<"cup" | "ml">("cup");
   const [unitModal, setUnitModal] = useState(false);
   const [sizeGuideToolTipOpen, setSizeGuideToolTipOpen] = useState(false);
 
@@ -721,6 +728,7 @@ const RecordCreateScreen = () => {
     ) {
       setSelectedToppings([]);
     }
+    setBrandOpen(false);
     setSelected(item);
     setSearch(item.name);
     setSearchQuery(item.name);
@@ -792,7 +800,26 @@ const RecordCreateScreen = () => {
     };
   }, [entryHistory, recipeItems]);
 
+  const onSelectBrand = (key: string) => {
+    setBrandOpen(false);
+    if (key === currentBrand) return;
+    const { match } = recipesForBrand(recipeItems, key, picked);
+    if (match) {
+      setSelected(match);
+      setSearch(match.name);
+      setSearchQuery(match.name);
+      return;
+    }
+
+    // Keep the current selection until a replacement recipe is confirmed.
+    setSearchBrand(key);
+    setSearchQuery("");
+    setSearchModalOpen(true);
+  };
+
   const onSearch = () => {
+    setBrandOpen(false);
+    setSearchBrand(null);
     setSearchQuery(search);
     setSearchModalOpen(true);
   };
@@ -826,7 +853,7 @@ const RecordCreateScreen = () => {
         date,
         consumedAt,
 
-        unit: unit as "cup" | "ml",
+        unit,
         amount: Number(servings),
 
         memo,
@@ -905,6 +932,10 @@ const RecordCreateScreen = () => {
   }
 
   const toppingNutrition = calculateToppingNutrition(selectedToppings);
+  const amount = Number(servings);
+  const nutrition = picked && Number.isFinite(amount) && amount > 0
+    ? calculateEntryNutrition(picked, unit, amount, toppingNutrition)
+    : null;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -956,10 +987,51 @@ const RecordCreateScreen = () => {
             </View>
             <Pressable style={styles.fieldRow} onPress={onSearch}>
               <Text style={styles.fieldTextMuted} numberOfLines={1}>
-                {picked ? drinkLabel(picked.name, picked.brand) : "음료를 검색해 주세요"}
+                {picked?.name ?? "음료를 검색해 주세요"}
               </Text>
               <Image source={searchIcon} style={styles.icon} />
             </Pressable>
+
+            <Text style={[styles.sectionTitle, { marginTop: 14 }]}>브랜드</Text>
+            <Pressable
+              style={styles.fieldRow}
+              accessibilityRole="button"
+              accessibilityLabel="브랜드 선택"
+              accessibilityState={{ expanded: brandOpen, disabled: !brands.length }}
+              disabled={!brands.length}
+              onPress={() => setBrandOpen((open) => !open)}
+            >
+              <Text style={styles.fieldTextMuted} numberOfLines={1}>
+                {picked ? brandLabel(picked.brand) || "공통" : "브랜드를 선택해 주세요"}
+              </Text>
+              <Ionicons
+                name={brandOpen ? "chevron-up" : "chevron-down"}
+                size={16}
+                color={COLORS.semantic.textSecondary}
+              />
+            </Pressable>
+            {brandOpen && (
+              <ScrollView
+                style={styles.brandMenu}
+                nestedScrollEnabled
+                keyboardShouldPersistTaps="handled"
+              >
+                {brands.map(({ key, label }) => (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: key === currentBrand }}
+                    style={styles.brandOption}
+                    onPress={() => onSelectBrand(key)}
+                  >
+                    <Text style={styles.fieldTextMuted} numberOfLines={1}>{label}</Text>
+                    {key === currentBrand && (
+                      <Ionicons name="checkmark" size={18} color={COLORS.primary.caramel} />
+                    )}
+                  </Pressable>
+                ))}
+              </ScrollView>
+            )}
 
             {/* 장소(선택) */}
             <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
@@ -1054,6 +1126,42 @@ const RecordCreateScreen = () => {
                 <Text style={styles.amountHint}>{amountHintText}</Text>
               ) : null}
             </View>
+            {picked && nutrition && (
+              <View style={styles.nutritionCard} accessibilityLiveRegion="polite">
+                <View style={styles.nutritionHeader}>
+                  <Text style={[styles.sectionTitle, styles.sectionTitleInline]}>
+                    이 음료의 영양성분
+                  </Text>
+                  <Text style={styles.toppingCaption}>
+                    {nutrition.totalMl}mL 기준{selectedToppings.length ? " · 토핑 포함" : ""}
+                  </Text>
+                </View>
+                <View style={styles.nutritionRow}>
+                  {[
+                    ["열량", nutrition.totalCalorieKcal, "kcal", picked.calorieKcalPerServing],
+                    ["카페인", nutrition.totalCaffeineMg, "mg", picked.caffeineMgPerServing],
+                    ["당류", nutrition.totalSugarG, "g", picked.sugarGPerServing],
+                  ].map(([label, total, suffix, base], index) => (
+                    <View
+                      key={label}
+                      style={[styles.nutritionColumn, index > 0 && styles.nutritionDivider]}
+                    >
+                      <Text style={styles.toppingCaption}>{label}</Text>
+                      <Text style={styles.nutritionValue} numberOfLines={1} adjustsFontSizeToFit>
+                        {base == null && !total ? "정보 없음" : `${total} ${suffix}`}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+                {(toppingNutrition.hasUnknownNutrition ||
+                  picked.calorieKcalPerServing == null ||
+                  picked.caffeineMgPerServing == null ||
+                  picked.sugarGPerServing == null) && (
+                  <Text style={styles.toppingCaption}>영양 정보가 일부 없어 확인된 값만 합산했어요.</Text>
+                )}
+              </View>
+            )}
+
             {/* 마신 시간 */}
             <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
               마신 시간
@@ -1175,6 +1283,8 @@ const RecordCreateScreen = () => {
         {/* 검색/추천 모달 */}
         <DrinkSearchModal
           visible={searchModalOpen}
+          brandFilter={searchBrand}
+          title={brands.find(({ key }) => key === searchBrand)?.label}
           query={searchQuery}
           items={searchItems}
           onChangeQuery={setSearchQuery}
@@ -1326,6 +1436,7 @@ const RecordCreateScreen = () => {
             }}
             onContinue={() => {
               setSaveDone(false);
+              setBrandOpen(false);
               setSelected(null);
               setSearch("");
               setLocation("");
@@ -1487,6 +1598,21 @@ const styles = StyleSheet.create({
   icon: {
     width: 24,
     height: 24,
+  },
+  brandMenu: {
+    marginTop: 4,
+    maxHeight: 220,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.semantic.surface,
+  },
+  brandOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    minHeight: 44,
   },
   brandInput: {
     height: 44,
@@ -1752,6 +1878,29 @@ const styles = StyleSheet.create({
     color: COLORS.semantic.textPrimary,
     minWidth: 40,
     textAlign: "center",
+  },
+  nutritionCard: {
+    marginTop: 14,
+    padding: 14,
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.base.creamPaper,
+  },
+  nutritionHeader: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 4,
+  },
+  nutritionRow: { flexDirection: "row" },
+  nutritionColumn: { flex: 1, alignItems: "center", gap: 3, paddingHorizontal: 4 },
+  nutritionDivider: { borderLeftWidth: 1, borderLeftColor: COLORS.ui.divider },
+  nutritionValue: {
+    ...TYPOGRAPHY.preset.h3,
+    color: COLORS.semantic.textPrimary,
   },
   toppingSummary: {
     marginTop: 12,
