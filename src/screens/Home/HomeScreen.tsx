@@ -10,8 +10,6 @@ import {
   Image,
   Modal,
   Platform,
-  KeyboardAvoidingView,
-  Linking,
 } from "react-native";
 import React, {
   useCallback,
@@ -55,7 +53,7 @@ import {
 } from "@/src/features/entries/repositories/guestDailySummariesRepository";
 import { getGuestGoals } from "@/src/features/entries/repositories/guestGoalsRepository";
 import { DEFAULT_GOALS, type UserGoals } from "@/src/lib/user";
-import { hasUnknownToppingNutritiion } from "@/src/features/toppings/hasUnknownToppingNutrition";
+import { hasIncompleteNutrition } from "@/src/features/entries/hasIncompleteNutrition";
 
 type SummaryCard = {
   label: "수분💧" | "카페인☕️" | "당류🍭" | "열량🔥";
@@ -78,10 +76,6 @@ type SummaryTotals = {
 
 const REVIEW_PROMPT_LAST_SHOWN_KEY = "reviewPrompt:lastShownDate";
 const REVIEW_PROMPT_RANDOM_THRESHOLD = 0.25;
-const IOS_REVIEW_URL =
-  "https://apps.apple.com/app/id6761655280?action=write-review";
-const ANDROID_REVIEW_URL =
-  "https://play.google.com/store/apps/details?id=com.somin.drinky";
 
 const balancedMessages = [
   "균형 잡힌 하루에요!",
@@ -288,7 +282,7 @@ function buildOverviewFromEntries(entries: any[]) {
     })),
     topIconKey,
     topIconUrl,
-    hasUnknownNutrition: hasUnknownToppingNutritiion(entries),
+    hasUnknownNutrition: hasIncompleteNutrition(entries),
   };
 }
 
@@ -390,7 +384,7 @@ const HomeScreen = () => {
     [overrideIconKey, topIconUrl],
   );
   const [showConfetti, setShowConfetti] = useState(false);
-  const [reviewPromptOpen, setReviewPromptOpen] = useState(false);
+
   const [guestRefreshToken, setGuestRefreshToken] = useState(0);
 
   const summaryText = useMemo(
@@ -407,7 +401,6 @@ const HomeScreen = () => {
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrollRef = useRef<ScrollView>(null);
   const reviewPromptCheckedDateRef = useRef<string | null>(null);
 
   const getSummaryRef = useCallback(() => {
@@ -638,14 +631,13 @@ const HomeScreen = () => {
   useEffect(() => {
     const checkReviewPrompt = async () => {
       if (initializing || !user) return;
-      if (reviewPromptOpen) return;
       if (todayKey !== toDateKey(new Date())) return;
       if (todayDrinks.length === 0) return;
       if (reviewPromptCheckedDateRef.current === todayKey) return;
 
       reviewPromptCheckedDateRef.current = todayKey;
 
-      const hasReviewAction = await StoreReview.hasAction();
+      const hasReviewAction = await StoreReview.isAvailableAsync();
       if (!hasReviewAction) return;
 
       const lastShownDate = await AsyncStorage.getItem(
@@ -656,32 +648,12 @@ const HomeScreen = () => {
       if (Math.random() >= REVIEW_PROMPT_RANDOM_THRESHOLD) return;
 
       await AsyncStorage.setItem(REVIEW_PROMPT_LAST_SHOWN_KEY, todayKey);
-      setReviewPromptOpen(true);
+      await StoreReview.requestReview();
     };
 
-    void checkReviewPrompt();
-  }, [initializing, reviewPromptOpen, todayDrinks.length, todayKey, user]);
-
-  const handleCloseReviewPrompt = useCallback(() => {
-    setReviewPromptOpen(false);
-  }, []);
-
-  const handlePressReview = useCallback(async () => {
-    setReviewPromptOpen(false);
-
-    try {
-      const reviewUrl =
-        StoreReview.storeUrl() ??
-        (Platform.OS === "ios" ? IOS_REVIEW_URL : ANDROID_REVIEW_URL);
-
-      await Linking.openURL(reviewUrl);
-    } catch {
-      Toast.show({
-        type: "info",
-        text1: "앱스토어 리뷰 페이지를 열 수 없어요.",
-      });
-    }
-  }, []);
+    // A review request is optional and must never interrupt recording.
+    void checkReviewPrompt().catch(() => {});
+  }, [initializing, todayDrinks.length, todayKey, user]);
 
   /** 2) 아이콘 선택: 즉시 저장 */
   const handleSelectIcon = async (key: IngredientIconKey) => {
@@ -755,15 +727,6 @@ const HomeScreen = () => {
     });
   };
 
-  const handleFocusOneLine = () => {
-    setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 120);
-    setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 320);
-  };
-
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       {showConfetti ? (
@@ -781,18 +744,13 @@ const HomeScreen = () => {
           </View>
         </View>
       ) : null}
-      <KeyboardAvoidingView
-        style={styles.keyboardAvoiding}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={Platform.OS === "android" ? 72 : 0}
-      >
+      <View style={styles.scrollArea}>
         <ScrollView
-          ref={scrollRef}
           contentContainerStyle={styles.container}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          automaticallyAdjustKeyboardInsets
+          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
           onTouchStart={() => {
             if (nutritionToolTipOpen) setNutritionToolTipOpen(false);
           }}
@@ -925,7 +883,7 @@ const HomeScreen = () => {
               preset="caption"
               color={COLORS.semantic.textSecondary}
             >
-              일부 토핑의 영양정보가 없어 확인된 값만 합산했어요.
+              음료나 토핑의 영양정보가 일부 없어 확인된 값만 합산했어요.
             </AppText>
           )}
 
@@ -944,7 +902,6 @@ const HomeScreen = () => {
             onPressIcon={() => setIconPickerOpen(true)}
             onChangeOneLine={handleChangeOneLine}
             onSubmitOneLine={handleSubmitOneLine}
-            onFocusOneLine={handleFocusOneLine}
           />
           <IconPickerModal
             visible={iconPickerOpen}
@@ -997,48 +954,8 @@ const HomeScreen = () => {
               }}
             />
           ) : null}
-          <Modal
-            transparent
-            visible={reviewPromptOpen}
-            animationType="fade"
-            onRequestClose={handleCloseReviewPrompt}
-          >
-            <Pressable
-              style={styles.modalOverlay}
-              onPress={handleCloseReviewPrompt}
-            />
-            <View style={styles.reviewPromptCard}>
-              <AppText style={styles.reviewPromptEyebrow}>
-                REVIEW REQUEST
-              </AppText>
-              <AppText style={styles.reviewPromptTitle}>
-                Drinky가 도움이 되고 있나요?
-              </AppText>
-              <AppText style={styles.reviewPromptDescription}>
-                앱스토어에 리뷰를 남겨주시면 큰 도움이 돼요.
-              </AppText>
-              <View style={styles.reviewPromptActions}>
-                <Pressable
-                  style={styles.reviewPromptSecondaryButton}
-                  onPress={handleCloseReviewPrompt}
-                >
-                  <AppText style={styles.reviewPromptSecondaryLabel}>
-                    다음에
-                  </AppText>
-                </Pressable>
-                <Pressable
-                  style={styles.reviewPromptPrimaryButton}
-                  onPress={handlePressReview}
-                >
-                  <AppText style={styles.reviewPromptPrimaryLabel}>
-                    리뷰 남기기
-                  </AppText>
-                </Pressable>
-              </View>
-            </View>
-          </Modal>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </View>
       <View pointerEvents="box-none" style={styles.floatingActionArea}>
         <Pressable
           accessibilityRole="button"
@@ -1098,7 +1015,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "transparent",
   },
-  keyboardAvoiding: {
+  scrollArea: {
     flex: 1,
   },
   container: {
@@ -1354,68 +1271,6 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
-  },
-  reviewPromptCard: {
-    marginHorizontal: 20,
-    marginVertical: "auto",
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: COLORS.ui.border,
-    backgroundColor: COLORS.base.white,
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 16,
-    shadowColor: "#000",
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
-  },
-  reviewPromptEyebrow: {
-    ...TYPOGRAPHY.preset.caption,
-    color: COLORS.semantic.textSecondary,
-    marginBottom: 6,
-  },
-  reviewPromptTitle: {
-    ...TYPOGRAPHY.preset.h2,
-    color: COLORS.semantic.textPrimary,
-    marginBottom: 8,
-  },
-  reviewPromptDescription: {
-    ...TYPOGRAPHY.preset.body,
-    color: COLORS.semantic.textSecondary,
-    lineHeight: 20,
-  },
-  reviewPromptActions: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 18,
-  },
-  reviewPromptSecondaryButton: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.ui.border,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.semantic.surface,
-  },
-  reviewPromptPrimaryButton: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.base.warmBeige,
-  },
-  reviewPromptSecondaryLabel: {
-    ...TYPOGRAPHY.preset.body,
-    color: COLORS.semantic.textPrimary,
-  },
-  reviewPromptPrimaryLabel: {
-    ...TYPOGRAPHY.preset.body,
-    color: COLORS.semantic.textPrimary,
   },
   unknownHint: {
     marginTop: 5,

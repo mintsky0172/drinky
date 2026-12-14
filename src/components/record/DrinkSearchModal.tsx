@@ -152,6 +152,8 @@ const DrinkSearchModal = ({
     <View>
       <Pressable
         style={styles.row}
+        accessibilityRole="button"
+        accessibilityHint={choices.length > 1 ? "브랜드 선택 목록을 열어요." : undefined}
         onPress={() => {
           if (choices.length === 1) return onPick(item);
           Keyboard.dismiss();
@@ -175,7 +177,9 @@ const DrinkSearchModal = ({
         >
           {item.name}
         </Text>
-        {!hideBrand && item.brand?.trim() ? (
+        {choices.length > 1 ? (
+          <Ionicons name="chevron-forward" size={16} color={COLORS.semantic.textSecondary} />
+        ) : !hideBrand && item.brand?.trim() ? (
           <Text style={styles.rowBrand} numberOfLines={1}>
             {brandLabel(item.brand)}
           </Text>

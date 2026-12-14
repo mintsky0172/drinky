@@ -5,8 +5,10 @@ import {
   brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
   multiBrandNames, recipesForBrand, recipeSizes, resolveSizeSelection, sizeDescription, sortByBrandLabel,
 } from "../src/lib/recipeBrand";
-import { duplicateBrands, existingVariant, newVariant, prepareVariants, sortEditDrafts } from "../src/features/admin/recipeVariants";
+import { duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
+import { recordEditKey, saveBlockReason } from "../src/features/entries/recordForm";
+import { hasIncompleteNutrition } from "../src/features/entries/hasIncompleteNutrition";
 import buildEntryPayload, { calculateEntryNutrition } from "../src/features/entries/buildEntryPayload";
 
 const latte = { name: "카페 라떼", id: "latte", brand: "mega" };
@@ -125,7 +127,7 @@ test("admin rejects duplicate brands, missing selections and invalid nutrition",
   const generic = prepareVariants([valid, { ...second, brand: "공통" }]);
   assert.deepEqual(generic.errors, []);
   assert.equal(generic.variants[1].brand, "");
-  assert.equal(generic.variants[1].caffeineMgPerServing, 0);
+  assert.equal(generic.variants[1].caffeineMgPerServing, null);
   assert.deepEqual(prepareVariants([{ ...valid, brand: "" }]).errors, []);
 });
 
@@ -384,4 +386,106 @@ test("editor sorts all brands while keeping the opened recipe and new size linke
   assert.deepEqual(result.edits, [{ id: "other", changes: { sugarGPerServing: 7 } }]);
   sorted[0].mlPerServing = "-1";
   assert.match(prepareVariants(sorted, saved).errors[0], /^1번 공통/);
+});
+
+test("editor orders sizes numerically within each brand and moves rows only after editing", () => {
+  const drafts = [
+    { ...newVariant(0, "mega"), mlPerServing: "1000" },
+    { ...newVariant(1, "starbucks"), mlPerServing: "200" },
+    newVariant(2, "메가커피"),
+    { ...newVariant(3, "메가커피"), mlPerServing: "355.5" },
+    { ...newVariant(4, "mega"), mlPerServing: "355" },
+  ];
+  const ids = (rows: typeof drafts) => rows.map((row) => row.id);
+  assert.deepEqual(ids(sortEditDrafts(drafts)), [4, 3, 0, 2, 1]);
+  const focused = drafts[0];
+  drafts[0] = { ...focused, mlPerServing: "250" };
+  assert.deepEqual(ids(sortEditDrafts(drafts, focused)), [4, 3, 0, 2, 1]);
+  assert.deepEqual(ids(sortEditDrafts(drafts)), [0, 4, 3, 2, 1]);
+});
+
+test("expanded menu groups keep brand order and sort sizes by volume with missing values last", () => {
+  const rows = [
+    { id: "tall", brand: "starbucks", mlPerServing: 355 },
+    { id: "unknown", brand: "mega" },
+    { id: "large", brand: "메가커피", mlPerServing: 1000 },
+    { id: "small", brand: "mega", mlPerServing: 450 },
+    { id: "short", brand: "스타벅스", mlPerServing: 237 },
+  ];
+  assert.deepEqual(sortByBrandAndVolume(rows).map((row) => row.id),
+    ["small", "large", "unknown", "short", "tall"]);
+  assert.equal(rows[0].id, "tall");
+});
+
+test("record size dropdown sorts by mL before and after selection with unknown sizes last", () => {
+  const drink = { name: "라떼", brand: "mega" };
+  const large = { ...drink, id: "large", mlPerServing: 1000 };
+  const recipes = [
+    { ...drink, id: "unknown", mlPerServing: undefined },
+    large,
+    { ...drink, id: "middle", mlPerServing: 473 },
+    { ...drink, id: "small", mlPerServing: 355 },
+  ];
+  for (const choice of [drink, large]) {
+    const result = resolveSizeSelection(recipes, choice);
+    assert.deepEqual(result.sizes.map((item) => item.id), ["small", "middle", "large", "unknown"]);
+    assert.equal(result.picked, choice === large ? large : null);
+  }
+});
+
+test("unknown nutrients remain distinct from explicit zero after editing a record", () => {
+  const input = {
+    date: new Date(), consumedAt: new Date(), drinkName: latte.name,
+    unit: "cup" as const, amount: 1, caffeineMgPerServing: 0, sugarGPerServing: null,
+  };
+  const record = buildEntryPayload(input);
+  assert.equal(record.recipeSnapshot?.caffeineMgPerServing, 0);
+  assert.equal(record.recipeSnapshot?.sugarGPerServing, null);
+  assert.equal(record.recipeSnapshot?.calorieKcalPerServing, null);
+  assert.equal(record.totalCalorieKcal, 0);
+  assert.ok(hasIncompleteNutrition([record]));
+  const zero = buildEntryPayload({ ...input, sugarGPerServing: 0, calorieKcalPerServing: 0 });
+  assert.equal(hasIncompleteNutrition([zero]), false);
+  const edited = buildEntryPayload({ ...input, ...record.recipeSnapshot, amount: 2 });
+  assert.deepEqual(edited.recipeSnapshot, record.recipeSnapshot);
+});
+
+test("admin can clear a nutrient without backfilling historical entries with zero", () => {
+  const saved = { id: "a", brand: "mega", mlPerServing: 300, calorieKcalPerServing: 100 };
+  const draft = existingVariant(saved);
+  draft.calorieKcalPerServing = " ";
+  draft.sugarGPerServing = "0";
+  const result = prepareVariants([draft], [saved]);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.edits, [
+    { id: "a", changes: { calorieKcalPerServing: null, sugarGPerServing: 0 } },
+  ]);
+});
+
+test("save hints describe the next required record field", () => {
+  assert.match(saveBlockReason(false, false, 0, 1)!, /음료/);
+  assert.match(saveBlockReason(true, false, 3, 0)!, /사이즈를 선택/);
+  assert.match(saveBlockReason(true, false, 0, 1)!, /다시 선택/);
+  for (const amount of [0, -1, NaN]) {
+    assert.match(saveBlockReason(true, true, 1, amount)!, /마신 양/);
+  }
+  assert.equal(saveBlockReason(true, true, 2, 1), null);
+});
+
+test("edit confirmation tracks form changes and clears when restored", () => {
+  const date = new Date(2026, 11, 14, 8, 30);
+  const draft = {
+    date, consumedAt: date, location: "집", memo: "", servings: "1", unit: "cup" as const,
+    recipe: { id: "small", sizeLabel: "S", mlPerServing: 200 }, toppings: [],
+  };
+  const saved = recordEditKey(draft);
+  for (const change of [
+    { memo: "맛있다" }, { location: "카페" }, { servings: "2" }, { unit: "ml" as const },
+    { date: new Date(2026, 11, 15) }, { consumedAt: new Date(2026, 11, 14, 8, 31) },
+    { recipe: null }, { recipe: { ...draft.recipe, id: "large" } },
+  ]) {
+    assert.notEqual(recordEditKey({ ...draft, ...change }), saved);
+  }
+  const modified = { ...draft, memo: "메모" };
+  assert.equal(recordEditKey({ ...modified, memo: "", recipe: { ...draft.recipe } }), saved);
 });

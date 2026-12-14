@@ -10,7 +10,6 @@ type Props = {
   onPressIcon: () => void;
   onChangeOneLine: (text: string) => void;
   onSubmitOneLine?: () => void;
-  onFocusOneLine?: () => void;
 };
 
 const TodayMemoCard = ({
@@ -19,7 +18,6 @@ const TodayMemoCard = ({
   onPressIcon,
   onChangeOneLine,
   onSubmitOneLine,
-  onFocusOneLine,
 }: Props) => {
   return (
     <>
@@ -47,7 +45,6 @@ const TodayMemoCard = ({
                 maxLength={100}
                 returnKeyType="done"
                 onSubmitEditing={onSubmitOneLine}
-                onFocus={onFocusOneLine}
               />
             </View>
           </View>

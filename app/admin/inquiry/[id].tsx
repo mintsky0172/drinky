@@ -20,7 +20,7 @@ import { COLORS } from "@/src/constants/colors";
 const STATUS_OPTIONS = [
   { key: "open", label: "접수" },
   { key: "done", label: "처리 완료" },
-];
+] as const;
 
 const AdminInquiryDetailScreen = () => {
   const router = useRouter();

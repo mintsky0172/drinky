@@ -39,8 +39,9 @@ function toPositiveNumber(value: unknown, fallback: number) {
 }
 
 function toNonNegativeNumber(value: unknown) {
+  if (value == null || String(value).trim() === "") return null;
   const next = Number(value);
-  return Number.isFinite(next) && next > 0 ? next : 0;
+  return Number.isFinite(next) && next >= 0 ? next : null;
 }
 
 function normalizeEntryTopping(item: EntryTopping): EntryTopping {
@@ -90,13 +91,13 @@ export function calculateEntryNutrition(
   const caloriePerServing = toNonNegativeNumber(input.calorieKcalPerServing);
 
   const totalCaffeineMg = Math.round(
-    caffeinePerServing * servingRatio + toppingNutrition.caffeine,
+    (caffeinePerServing ?? 0) * servingRatio + toppingNutrition.caffeine,
   );
   const totalSugarG = Math.round(
-    sugarPerServing * servingRatio + toppingNutrition.sugar,
+    (sugarPerServing ?? 0) * servingRatio + toppingNutrition.sugar,
   );
   const totalCalorieKcal = Math.round(
-    caloriePerServing * servingRatio + toppingNutrition.calories,
+    (caloriePerServing ?? 0) * servingRatio + toppingNutrition.calories,
   );
 
   return {

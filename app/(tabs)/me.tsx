@@ -1,3 +1,4 @@
+import { openLegalDocument } from "@/src/lib/legal";
 import AppText from "@/src/components/ui/AppText";
 import { COLORS } from "@/src/constants/colors";
 import { setGuestMode } from "@/src/features/auth/session";
@@ -9,14 +10,12 @@ import { DEFAULT_GOALS, type UserGoals } from "@/src/lib/user";
 import { useAuth } from "@/src/providers/AuthProvider";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { deleteUser, signOut } from "firebase/auth";
+import { deleteAccount } from "@/src/features/auth/deleteAccount";
+import { signOut } from "firebase/auth";
 import {
   collection,
-  deleteDoc,
   doc,
-  getDocs,
   onSnapshot,
-  writeBatch,
   query,
 } from "firebase/firestore";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -30,17 +29,10 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-async function deleteAllEntries(uid: string) {
-  // entries가 많아지면 paging 필요
-  const snap = await getDocs(collection(db, "users", uid, "entries"));
-  const batch = writeBatch(db);
-  snap.forEach((d) => batch.delete(d.ref));
-  await batch.commit();
-}
-
 function Me() {
   const { user, initializing } = useAuth();
 
+  const [deleting, setDeleting] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [nickname, setNickname] = useState("닉네임");
@@ -163,29 +155,37 @@ function Me() {
 
     Alert.alert(
       "계정 탈퇴",
-      "정말 탈퇴할까요? 기록이 모두 삭제되며, 복원할 수 없어요.",
+      "프로필과 음료 기록, 오늘의 한 줄, 계정으로 작성한 제보와 문의가 모두 삭제돼요. 탈퇴 후에는 복구할 수 없어요.",
       [
         { text: "취소", style: "cancel" },
         {
           text: "탈퇴",
           style: "destructive",
           onPress: async () => {
+            setDeleting(true);
             try {
-              const uid = user.uid;
-
-              // 1) Firestore 데이터 삭제
-              await deleteAllEntries(uid);
-              await deleteDoc(doc(db, "users", uid));
-
-              // 2) Auth 계정 삭제
-              await deleteUser(user);
-
+              await deleteAccount(user);
+              await setGuestMode().catch(() => {});
               router.replace("/login");
-            } catch (e: any) {
-              Alert.alert(
-                "탈퇴 실패",
-                e?.message ?? "다시 로그인 후 탈퇴를 시도해 주세요.",
-              );
+              Alert.alert("탈퇴 완료", "계정이 삭제됐어요. 서버에 남은 기록은 순차적으로 삭제돼요.");
+            } catch (error) {
+              const code = (error as { code?: string }).code;
+              if (code === "ERR_REQUEST_CANCELED") return;
+              if (code === "auth/requires-recent-login") {
+                Alert.alert("본인 확인이 필요해요", "기록은 그대로 유지돼요. 같은 계정으로 다시 로그인한 뒤 탈퇴해 주세요.", [
+                  { text: "취소", style: "cancel" },
+                  { text: "다시 로그인", onPress: async () => {
+                    await signOut(auth);
+                    router.replace("/login");
+                  } },
+                ]);
+              } else {
+                Alert.alert("탈퇴를 완료하지 못했어요", code === "auth/user-mismatch"
+                  ? "현재 로그인한 계정과 같은 Apple 계정을 선택해 주세요."
+                  : "네트워크 연결과 로그인 상태를 확인하고 다시 시도해 주세요.");
+              }
+            } finally {
+              setDeleting(false);
             }
           },
         },
@@ -354,6 +354,23 @@ function Me() {
           </Pressable>
         </View>
 
+        <View style={styles.sectionCard}>
+          <AppText preset="h2" style={styles.sectionTitle}>약관 및 정책</AppText>
+          {(["개인정보처리방침", "이용약관"] as const).map((title, index) => (
+            <React.Fragment key={title}>
+              {index > 0 && <View style={styles.menuDivider} />}
+              <Pressable
+                style={styles.menuRow}
+                accessibilityRole="link"
+                onPress={() => openLegalDocument(title)}
+              >
+                <AppText preset="h3" style={styles.menuText}>{title}</AppText>
+                <Ionicons name="open-outline" size={18} color={COLORS.semantic.textPrimary} />
+              </Pressable>
+            </React.Fragment>
+          ))}
+        </View>
+
         {/* 계정 */}
         <View style={styles.sectionCard}>
           <AppText preset="h2" style={styles.sectionTitle}>
@@ -374,7 +391,7 @@ function Me() {
             </Pressable>
           ) : (
             <>
-              <Pressable style={styles.menuRow} onPress={onLogout}>
+              <Pressable style={styles.menuRow} disabled={deleting} onPress={onLogout}>
                 <View style={styles.menuLeft}>
                   <Image
                     source={require("@/assets/icons/etc/logout.png")}
@@ -388,14 +405,14 @@ function Me() {
 
               <View style={styles.menuDivider} />
 
-              <Pressable style={styles.menuRow} onPress={onDeleteAccount}>
+              <Pressable style={styles.menuRow} disabled={deleting} onPress={onDeleteAccount}>
                 <View style={styles.menuLeft}>
                   <Image
                     source={require("@/assets/icons/etc/exit.png")}
                     style={styles.menuIcon}
                   />
                   <AppText preset="h3" style={styles.menuText}>
-                    계정 탈퇴
+                    {deleting ? "탈퇴 처리 중…" : "계정 탈퇴"}
                   </AppText>
                 </View>
               </Pressable>
@@ -422,7 +439,7 @@ function GoalValue({
   unit,
 }: {
   value: number;
-  unit: "mL" | "mg" | "g";
+  unit: "mL" | "mg" | "g" | "kcal";
 }) {
   const [shouldBreak, setShouldBreak] = useState(false);
   const formattedValue = value.toLocaleString();

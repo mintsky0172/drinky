@@ -485,6 +485,7 @@ const styles = StyleSheet.create({
   backButtonText: {
     color: COLORS.base.creamPaper,
   },
+  headerSpacer: { width: 22 },
   headerRow: {
     height: 40,
     flexDirection: "row",

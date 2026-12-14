@@ -1,3 +1,4 @@
+import { openLegalDocument } from "@/src/lib/legal";
 import AppButton from "@/src/components/ui/AppButton";
 import AppText from "@/src/components/ui/AppText";
 import TextField from "@/src/components/ui/TextField";
@@ -17,7 +18,6 @@ import {
   StyleSheet,
   Pressable,
   View,
-  Linking,
 } from "react-native";
 import Toast from "react-native-toast-message";
 import { signInWithApple } from "@/src/features/auth/useAppleSignIn";
@@ -244,9 +244,7 @@ function Login() {
               preset='caption'
               style={styles.linkText}
               onPress={() =>
-                Linking.openURL(
-                  "https://www.notion.so/Drinky-33837b515a168017924eebac9c7e5a2a?source=copy_link",
-                )
+                openLegalDocument("이용약관")
               }
             >
               이용약관
@@ -256,9 +254,7 @@ function Login() {
              preset='caption'
               style={styles.linkText}
               onPress={() =>
-                Linking.openURL(
-                  "https://www.notion.so/Drinky-33837b515a1680b2a447df52e7b6179e?source=copy_link",
-                )
+                openLegalDocument("개인정보처리방침")
               }
             >
               개인정보처리방침

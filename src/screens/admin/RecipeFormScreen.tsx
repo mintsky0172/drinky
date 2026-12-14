@@ -94,7 +94,8 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
     ? originals.map(existingVariant)
     : [newVariant(0, params.prefillBrand)],
   );
-  const displayDrafts = original ? sortEditDrafts(drafts) : drafts;
+  const [editingVolume, setEditingVolume] = useState<VariantDraft | null>(null);
+  const displayDrafts = original ? sortEditDrafts(drafts, editingVolume) : drafts;
   const primaryNumber = displayDrafts.findIndex((row) => row.id === 0) + 1;
   const addedCount = drafts.length - originals.length;
   const updateDraft = (id: number, patch: Partial<VariantDraft>) => {
@@ -258,7 +259,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
       <AppText preset="caption" style={styles.inputLabel}>
         {original
           ? "숨김 레시피도 함께 표시해요. 값이 없는 칸은 그대로 두거나 0을 직접 입력하세요."
-          : "브랜드가 없으면 공통을 선택하세요. 비워 둔 카페인, 당류, 칼로리는 0으로 저장돼요."}
+          : "브랜드가 없으면 공통을 선택하세요. 모르는 영양성분은 비워 두고 실제로 0인 경우에만 0을 입력하세요."}
       </AppText>
       <AppText preset="caption" style={styles.inputLabel}>
         사이즈명을 비우면 기본으로 표시돼요. 사이즈마다 한 잔의 용량과 영양값을 입력하세요.
@@ -330,6 +331,8 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
                   value={draft[field]}
                   placeholder="—"
                   placeholderTextColor={COLORS.semantic.textMuted}
+                  onFocus={original && field === "mlPerServing" ? () => setEditingVolume(draft) : undefined}
+                  onBlur={field === "mlPerServing" ? () => setEditingVolume(null) : undefined}
                   onChangeText={(value) => updateDraft(draft.id, { [field]: value })}
                   keyboardType="decimal-pad"
                   editable={!saving}

@@ -1,4 +1,5 @@
-import { brandLabel, drinkNameKey, groupDrinkResults, sortByBrandLabel } from "@/src/lib/recipeBrand";
+import { sortByBrandAndVolume } from "@/src/features/admin/recipeVariants";
+import { brandLabel, drinkNameKey, groupDrinkResults } from "@/src/lib/recipeBrand";
 import {
   FlatList,
   Image,
@@ -275,7 +276,7 @@ const AdminRecipesScreen = () => {
 
     return groupDrinkResults(sorted, "allNames").map((group) =>
       group.choices.length > 1
-        ? { ...group, choices: sortByBrandLabel(group.choices) }
+        ? { ...group, choices: sortByBrandAndVolume(group.choices) }
         : group,
     );
   }, [recipes, search, selectedCategory, visibilityFilter, sortBy]);

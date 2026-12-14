@@ -50,9 +50,9 @@ export async function saveGuestDailySummary(
   const index = summaries.findIndex((summary) => summary.dateKey === dateKey);
 
   const nextSummary: GuestDailySummary = {
-    dateKey,
     ...(index >= 0 ? summaries[index] : { createdAt: now }),
     ...patch,
+    dateKey,
     updatedAt: now,
   };
 

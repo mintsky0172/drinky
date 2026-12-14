@@ -49,6 +49,17 @@ export function sizeDescription(recipe: Pick<BrandRecipe, "sizeLabel" | "mlPerSe
   return recipe.mlPerServing ? `${label} · ${recipe.mlPerServing}mL` : label;
 }
 
+export function sortByVolume<T extends { mlPerServing?: number | string | null }>(
+  rows: readonly T[],
+  getVolume = (row: T) => row.mlPerServing,
+) {
+  const volume = (row: T) => {
+    const ml = Number(getVolume(row));
+    return Number.isFinite(ml) && ml > 0 ? ml : Infinity;
+  };
+  return [...rows].sort((a, b) => volume(a) - volume(b));
+}
+
 export function recipeSizes<T extends BrandRecipe & { id: string }>(
   recipes: T[], picked: T, brand = brandKey(picked.brand),
 ) {
@@ -58,7 +69,7 @@ export function recipeSizes<T extends BrandRecipe & { id: string }>(
   );
   // An edited entry may refer to a hidden recipe or an older nutrition snapshot.
   if (brand === brandKey(picked.brand)) sizes.push(picked);
-  return sizes.sort((a, b) => (a.mlPerServing ?? 0) - (b.mlPerServing ?? 0));
+  return sortByVolume(sizes);
 }
 
 export function brandOptions(recipes: BrandRecipe[], picked: BrandRecipe | null) {
@@ -148,6 +159,6 @@ export function resolveSizeSelection<T extends BrandRecipe & { id: string }>(
     return { sizes: recipeSizes(recipes, choice), picked: choice };
   }
   const { matches } = recipesForBrand(recipes, brandKey(choice.brand), choice);
-  const sizes = matches.sort((a, b) => (a.mlPerServing ?? 0) - (b.mlPerServing ?? 0));
+  const sizes = sortByVolume(matches);
   return { sizes, picked: sizes.length === 1 ? sizes[0] : null };
 }

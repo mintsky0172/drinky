@@ -1,3 +1,4 @@
+import type { RecipeSnapshot } from "@/src/types/drinky";
 import { drinkLabel } from "@/src/lib/recipeBrand";
 import AppText from "@/src/components/ui/AppText";
 import { COLORS } from "@/src/constants/colors";
@@ -39,14 +40,14 @@ import { deleteEntry, listEntries } from "@/src/features/entries/entriesApi";
 import { listGuestDailySummariesByDateRange } from "@/src/features/entries/repositories/guestDailySummariesRepository";
 import { getGuestGoals } from "@/src/features/entries/repositories/guestGoalsRepository";
 import type { EntryTopping } from "@/src/types/topping";
-import { hasUnknownToppingNutritiion } from "@/src/features/toppings/hasUnknownToppingNutrition";
+import { hasIncompleteNutrition } from "@/src/features/entries/hasIncompleteNutrition";
 
 type EntryRecord = {
   id: string;
   dateKey: string;
   drinkName: string;
   sizeLabel?: string | null;
-  recipeSnapshot?: { brand?: string | null } | null;
+  recipeSnapshot?: RecipeSnapshot | null;
   category?: string;
   totalMl?: number;
   totalCaffeineMg: number;
@@ -542,7 +543,7 @@ function Calendar() {
     [entriesByDateKey, selectedDateKey],
   );
 
-  const hasUnknownNutrition = hasUnknownToppingNutritiion(selectedEntries);
+  const hasUnknownNutrition = hasIncompleteNutrition(selectedEntries);
 
   const selectedTotals = useMemo(() => {
     return selectedEntries.reduce<DayTotals>((acc, entry) => {
@@ -1065,7 +1066,7 @@ function Calendar() {
 
           {hasUnknownNutrition && (
             <AppText style={styles.footerHint}>
-              일부 토핑의 영양정보가 없어 확인된 값만 합산했어요.
+              음료나 토핑의 영양정보가 일부 없어 확인된 값만 합산했어요.
             </AppText>
           )}
         </View>

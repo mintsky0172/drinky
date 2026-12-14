@@ -27,6 +27,8 @@ import DrinkSearchModal from "@/src/components/record/DrinkSearchModal";
 import DrinkQuickPickModal from "@/src/components/record/DrinkQuickPickModal";
 import SaveResultModal from "@/src/components/record/SaveResultModal";
 import { TYPOGRAPHY } from "@/src/constants/typography";
+import { useNavigation, usePreventRemove } from "@react-navigation/native";
+import { recordEditKey, saveBlockReason } from "@/src/features/entries/recordForm";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -76,9 +78,9 @@ type Item = {
   calendarIconKey?: string;
   ingredientIconUrl?: string | null;
   mlPerServing?: number;
-  caffeineMgPerServing?: number;
-  sugarGPerServing?: number;
-  calorieKcalPerServing?: number;
+  caffeineMgPerServing?: number | null;
+  sugarGPerServing?: number | null;
+  calorieKcalPerServing?: number | null;
   isWaterOnly?: boolean;
   createdAtMs?: number;
   popularityScore?: number;
@@ -410,6 +412,7 @@ const RecordCreateScreen = () => {
   const [entryHistory, setEntryHistory] = useState<any[]>([]);
 
   const brands = useMemo(() => brandOptions(recipeItems, drink), [recipeItems, drink]);
+  const canChooseBrand = brands.length > (drink ? 1 : 0);
   const currentBrand = drink ? brandKey(drink.brand) : null;
   const { sizes, picked } = useMemo(
     () => resolveSizeSelection<Item>(recipeItems, drink),
@@ -434,6 +437,7 @@ const RecordCreateScreen = () => {
 
   const [memo, setMemo] = useState("");
   const [editLoading, setEditLoading] = useState(isEditMode);
+  const [savedEditKey, setSavedEditKey] = useState<string | null>(null);
   const [editEntry, setEditEntry] = useState<any | null>(null);
 
   // 날짜/시간 피커
@@ -628,7 +632,14 @@ const RecordCreateScreen = () => {
     setSearch(editEntry.drinkName ?? "");
     setSearchQuery(editEntry.drinkName ?? "");
 
-    setSelected(buildFallbackItemFromEntry(editEntry));
+    const recipe = buildFallbackItemFromEntry(editEntry);
+    setSelected(recipe);
+    setSelectedToppings(editEntry.toppings ?? []);
+    setSavedEditKey(recordEditKey({
+      recipe, date: selectedOnlyDate, consumedAt: consumedDate,
+      location: editEntry.brandLabel ?? "", servings: String(editEntry.servings ?? 1),
+      unit: editEntry.unit ?? "cup", memo: editEntry.memo ?? "", toppings: editEntry.toppings ?? [],
+    }));
   }, [editEntry]);
 
   useEffect(() => {
@@ -690,10 +701,18 @@ const RecordCreateScreen = () => {
     };
   }, []);
 
-  useEffect(() => {
-    if (!editEntry) return;
-    setSelectedToppings(editEntry.toppings ?? []);
-  }, [editEntry]);
+  const navigation = useNavigation();
+  const editKey = isEditMode ? recordEditKey({
+    recipe: picked, date, consumedAt, location, servings, unit, memo, toppings: selectedToppings,
+  }) : null;
+  const hasChanges = savedEditKey !== null && savedEditKey !== editKey;
+  usePreventRemove(isEditMode && (saving || hasChanges), ({ data }) => {
+    if (saving) return;
+    Alert.alert("저장하지 않고 나갈까요?", "수정한 내용이 사라져요.", [
+      { text: "계속 수정", style: "cancel" },
+      { text: "저장하지 않고 나가기", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+    ]);
+  });
 
   const amountHintText = useMemo(() => {
     if (unit !== "cup") return null;
@@ -837,12 +856,12 @@ const RecordCreateScreen = () => {
     setSearchModalOpen(true);
   };
 
+  const amount = Number(servings);
+  const saveHint = editLoading ? "기록을 불러오는 중이에요."
+    : saveBlockReason(!!drink, !!picked, sizes.length, amount);
+
   const onSave = async () => {
-    if (saving) return;
-    if (!picked) {
-      Alert.alert("알림", needsSize ? "사이즈를 선택해 주세요." : "음료를 선택해 주세요.");
-      return;
-    }
+    if (saving || saveHint || !picked) return;
 
     setSaving(true);
     try {
@@ -879,6 +898,7 @@ const RecordCreateScreen = () => {
         if (!entryId) return;
         const { createdAt: _createdAt, ...patch } = payload;
         await updateEntry(entryId, patch);
+        setSavedEditKey(editKey);
         Alert.alert("수정 완료", "기록을 수정했어요.", [
           {
             text: "확인",
@@ -946,7 +966,6 @@ const RecordCreateScreen = () => {
   }
 
   const toppingNutrition = calculateToppingNutrition(selectedToppings);
-  const amount = Number(servings);
   const nutrition = picked && Number.isFinite(amount) && amount > 0
     ? calculateEntryNutrition(picked, unit, amount, toppingNutrition)
     : null;
@@ -954,6 +973,15 @@ const RecordCreateScreen = () => {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.container}>
+        {isEditMode && (
+          <View style={styles.editHeader}>
+            <Pressable accessibilityRole="button" accessibilityLabel="뒤로 가기"
+              disabled={saving} onPress={() => router.back()} hitSlop={10}>
+              <Ionicons name="chevron-back" size={22} color={COLORS.semantic.textPrimary} />
+            </Pressable>
+            <AppText preset="h2">음료 기록 수정</AppText>
+          </View>
+        )}
         {editLoading ? (
           <View style={styles.editLoadingOverlay}>
             <AppText preset="body">기록을 불러오는 중이에요...</AppText>
@@ -1011,8 +1039,8 @@ const RecordCreateScreen = () => {
               style={styles.fieldRow}
               accessibilityRole="button"
               accessibilityLabel="브랜드 선택"
-              accessibilityState={{ expanded: brandOpen, disabled: !brands.length }}
-              disabled={!brands.length}
+              accessibilityState={{ expanded: brandOpen, disabled: !canChooseBrand }}
+              disabled={!canChooseBrand}
               onPress={() => {
                 setSizeOpen(false);
                 setBrandOpen((open) => !open);
@@ -1021,13 +1049,15 @@ const RecordCreateScreen = () => {
               <Text style={styles.fieldTextMuted} numberOfLines={1}>
                 {drink ? brandLabel(drink.brand) || "공통" : "브랜드를 선택해 주세요"}
               </Text>
-              <Ionicons
-                name={brandOpen ? "chevron-up" : "chevron-down"}
-                size={16}
-                color={COLORS.semantic.textSecondary}
-              />
+              {canChooseBrand && (
+                <Ionicons
+                  name={brandOpen ? "chevron-up" : "chevron-down"}
+                  size={16}
+                  color={COLORS.semantic.textSecondary}
+                />
+              )}
             </Pressable>
-            {brandOpen && brands.length > 0 && (
+            {brandOpen && canChooseBrand && (
               <ScrollView
                 style={styles.brandMenu}
                 nestedScrollEnabled
@@ -1122,7 +1152,7 @@ const RecordCreateScreen = () => {
                 >
                   <Text style={styles.fieldTextMuted} numberOfLines={1}>
                     {picked ? `사이즈 · ${sizeDescription(picked)}` :
-                      sizes.length ? "사이즈를 선택해 주세요" : "음료를 다시 선택해 주세요"}
+                      sizes.length ? "사이즈 선택 (필수)" : "음료를 다시 선택해 주세요"}
                   </Text>
                   {sizes.length > 1 && (
                     <Ionicons
@@ -1132,6 +1162,9 @@ const RecordCreateScreen = () => {
                     />
                   )}
                 </Pressable>
+                {needsSize && sizes.length > 1 && (
+                  <Text style={styles.sizeHint}>마신 사이즈를 선택하면 영양성분을 확인할 수 있어요.</Text>
+                )}
                 {sizeOpen && sizes.length > 1 && (
                   <ScrollView style={styles.brandMenu} nestedScrollEnabled keyboardShouldPersistTaps="handled">
                     {sizes.map((recipe) => (
@@ -1203,11 +1236,11 @@ const RecordCreateScreen = () => {
                   </Text>
                 </View>
                 <View style={styles.nutritionRow}>
-                  {[
-                    ["열량", nutrition.totalCalorieKcal, "kcal", picked.calorieKcalPerServing],
-                    ["카페인", nutrition.totalCaffeineMg, "mg", picked.caffeineMgPerServing],
-                    ["당류", nutrition.totalSugarG, "g", picked.sugarGPerServing],
-                  ].map(([label, total, suffix, base], index) => (
+                  {([
+                    ["🔥 열량", nutrition.totalCalorieKcal, "kcal", picked.calorieKcalPerServing],
+                    ["☕️ 카페인", nutrition.totalCaffeineMg, "mg", picked.caffeineMgPerServing],
+                    ["🍭 당류", nutrition.totalSugarG, "g", picked.sugarGPerServing],
+                  ] as const).map(([label, total, suffix, base], index) => (
                     <View
                       key={label}
                       style={[styles.nutritionColumn, index > 0 && styles.nutritionDivider]}
@@ -1219,6 +1252,9 @@ const RecordCreateScreen = () => {
                     </View>
                   ))}
                 </View>
+                <Text style={styles.toppingCaption}>
+                  실제 영양성분은 브랜드와{"\n"}제조 방법에 따라 달라질 수 있어요.
+                </Text>
                 {(toppingNutrition.hasUnknownNutrition ||
                   picked.calorieKcalPerServing == null ||
                   picked.caffeineMgPerServing == null ||
@@ -1338,12 +1374,17 @@ const RecordCreateScreen = () => {
 
         {/* 저장 버튼 */}
         <View style={{ paddingHorizontal: 16, paddingVertical: 22 }}>
+          {(saving || saveHint) && (
+            <Text style={styles.saveHint} accessibilityLiveRegion="polite">
+              {saving ? "저장 중이에요." : saveHint}
+            </Text>
+          )}
           <AppButton
             label={isEditMode ? "수정" : "저장"}
             variant="primary"
             onPress={onSave}
             loading={saving}
-            disabled={needsSize}
+            disabled={!!saveHint}
           />
         </View>
 
@@ -1909,6 +1950,7 @@ const styles = StyleSheet.create({
   toppingCaption: {
     ...TYPOGRAPHY.preset.caption,
     color: COLORS.semantic.textSecondary,
+    textAlign: 'center'
   },
   toppingRemove: {
     width: 44,
@@ -1936,6 +1978,14 @@ const styles = StyleSheet.create({
     color: COLORS.semantic.textPrimary,
     minWidth: 40,
     textAlign: "center",
+  },
+  editHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
+  sizeHint: { ...TYPOGRAPHY.preset.caption, color: COLORS.semantic.textSecondary, marginTop: 6 },
+  saveHint: {
+    ...TYPOGRAPHY.preset.caption,
+    color: COLORS.semantic.textSecondary,
+    textAlign: "center",
+    marginBottom: 8,
   },
   nutritionCard: {
     marginTop: 14,

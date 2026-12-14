@@ -20,9 +20,9 @@ export type DrinkRecipe = {
 export type RecipeSnapshot = {
   brand: string | null;
   mlPerServing: number;
-  caffeineMgPerServing: number;
-  sugarGPerServing: number;
-  calorieKcalPerServing: number;
+  caffeineMgPerServing: number | null;
+  sugarGPerServing: number | null;
+  calorieKcalPerServing: number | null;
 };
 
 // Firestore entries 문서 스키마
@@ -54,7 +54,7 @@ export type EntryDoc = {
   totalCaffeineMg: number;
   totalSugarG: number;
   totalCalorieKcal: number;
-  calorieKcalPerServing?: number;
+  calorieKcalPerServing?: number | null;
 
   waterMl: number; // isWaterOnly ? totalMl : 0
 

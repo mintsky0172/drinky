@@ -21,7 +21,7 @@ export type GuestEntry = {
   totalMl: number;
   totalCaffeineMg: number;
   totalSugarG: number;
-  calorieKcalPerServing?: number;
+  calorieKcalPerServing?: number | null;
   totalCalorieKcal: number;
   waterMl: number;
   consumedAt: string;

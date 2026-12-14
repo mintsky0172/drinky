@@ -29,9 +29,9 @@ export type Recipe = {
   calendarIconKey?: string;
   ingredientIconUrl?: string;
   mlPerServing?: number;
-  caffeineMgPerServing?: number;
-  sugarGPerServing?: number;
-  calorieKcalPerServing?: number;
+  caffeineMgPerServing?: number | null;
+  sugarGPerServing?: number | null;
+  calorieKcalPerServing?: number | null;
   isWaterOnly?: boolean;
   isPublic?: boolean;
   normalizedName?: string;
@@ -54,9 +54,9 @@ type RecipeWriteInput = {
   calendarIconKey?: string;
   ingredientIconUrl?: string;
   mlPerServing: number;
-  caffeineMgPerServing: number;
-  sugarGPerServing: number;
-  calorieKcalPerServing: number;
+  caffeineMgPerServing: number | null;
+  sugarGPerServing: number | null;
+  calorieKcalPerServing: number | null;
   isWaterOnly: boolean;
   isPublic: boolean;
   normalizedName?: string;

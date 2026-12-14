@@ -22,7 +22,7 @@ export const STATUS_OPTIONS = [
   { key: "reviewing", label: "검토 중" },
   { key: "done", label: "처리 완료" },
   { key: "rejected", label: "반려됨" },
-];
+] as const;
 
 const AdminReportDetailScreen = () => {
   const router = useRouter();
@@ -357,6 +357,7 @@ const styles = StyleSheet.create({
   linkRecipeButtonText: {
     color: COLORS.base.creamPaper,
   },
+  linkRecipeGhostButtonText: { color: COLORS.semantic.textPrimary },
   linkRecipeGhostButton: {
     height: 50,
     borderRadius: 16,

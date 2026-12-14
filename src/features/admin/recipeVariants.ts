@@ -1,4 +1,4 @@
-import { brandKey, brandLabel, sizeKey, sortByBrandLabel } from "../../lib/recipeBrand";
+import { brandKey, brandLabel, sizeKey, sortByBrandLabel, sortByVolume } from "../../lib/recipeBrand";
 
 export const nutritionFields = [
   ["mlPerServing", "1회 제공량(mL)"],
@@ -21,10 +21,27 @@ export function newVariant(id: number, brand = "") {
 
 export type VariantDraft = ReturnType<typeof newVariant> & { sizeSourceId?: number };
 
-export function sortEditDrafts(drafts: VariantDraft[]) {
-  // Leave blank rows beside the add button until a brand is chosen.
+export function sortByBrandAndVolume<T extends {
+  brand?: string | null;
+  mlPerServing?: number | string | null;
+}>(
+  rows: readonly T[],
+  getVolume = (row: T) => row.mlPerServing,
+) {
+  // Stable brand sorting preserves the volume order within each brand.
+  return sortByBrandLabel(sortByVolume(rows, getVolume));
+}
+
+export function sortEditDrafts(
+  drafts: VariantDraft[],
+  editing?: Pick<VariantDraft, "id" | "mlPerServing"> | null,
+) {
   return [
-    ...sortByBrandLabel(drafts.filter((row) => row.brand.trim())),
+    ...sortByBrandAndVolume(
+      drafts.filter((row) => row.brand.trim()),
+      // Keep the focused row in place until the user finishes typing.
+      (row) => editing?.id === row.id ? editing.mlPerServing : row.mlPerServing,
+    ),
     ...drafts.filter((row) => !row.brand.trim()),
   ];
 }
@@ -56,13 +73,14 @@ export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[
     }
     seen.set(key, unchanged);
 
+    const nutrient = (text: string) => text.trim() ? Number(text) : null;
     const values = {
       brand,
       ...(sizeLabel ? { sizeLabel } : {}),
       mlPerServing: Number(draft.mlPerServing),
-      caffeineMgPerServing: Number(draft.caffeineMgPerServing),
-      sugarGPerServing: Number(draft.sugarGPerServing),
-      calorieKcalPerServing: Number(draft.calorieKcalPerServing),
+      caffeineMgPerServing: nutrient(draft.caffeineMgPerServing),
+      sugarGPerServing: nutrient(draft.sugarGPerServing),
+      calorieKcalPerServing: nutrient(draft.calorieKcalPerServing),
     };
     const changes: NutritionEdit["changes"] = {};
     if (saved && (saved.sizeLabel?.trim() ?? "") !== sizeLabel) {
@@ -72,6 +90,7 @@ export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[
       if (saved && !draft[field].trim() && saved[field] == null) continue;
       const value = values[field];
       if (saved && saved[field] !== value) changes[field] = value;
+      if (value === null) continue;
       if (!Number.isFinite(value) || value < 0 || (field === "mlPerServing" && !value)) {
         const range = field === "mlPerServing" ? "0보다 큰" : "0 이상의";
         errors.push(`${prefix} · ${label}에 ${range} 숫자를 입력해 주세요.`);
@@ -79,15 +98,16 @@ export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[
     }
     if (saved && Object.keys(changes).length) {
       const edit: NutritionEdit = { id: saved.id, changes };
-      if (changes.mlPerServing !== undefined || changes.calorieKcalPerServing !== undefined) {
+      if (values.calorieKcalPerServing != null && values.mlPerServing > 0 &&
+          (changes.mlPerServing !== undefined || changes.calorieKcalPerServing !== undefined)) {
         const { mlPerServing, calorieKcalPerServing } = values;
         edit.recalculate = { mlPerServing, calorieKcalPerServing };
       }
       edits.push(edit);
     }
     if (values.mlPerServing > 2000) warnings.push(`${prefix} · 제공량이 2000mL를 넘어요.`);
-    if (values.caffeineMgPerServing > 500) warnings.push(`${prefix} · 카페인이 500mg을 넘어요.`);
-    if (values.sugarGPerServing > 150) warnings.push(`${prefix} · 당류가 150g을 넘어요.`);
+    if ((values.caffeineMgPerServing ?? 0) > 500) warnings.push(`${prefix} · 카페인이 500mg을 넘어요.`);
+    if ((values.sugarGPerServing ?? 0) > 150) warnings.push(`${prefix} · 당류가 150g을 넘어요.`);
     return values;
   });
   // The API expects the opened recipe first, independent of its display position.
@@ -105,9 +125,9 @@ export function existingVariant(recipe: {
   brand?: string | null;
   sizeLabel?: string | null;
   mlPerServing?: number;
-  caffeineMgPerServing?: number;
-  sugarGPerServing?: number;
-  calorieKcalPerServing?: number;
+  caffeineMgPerServing?: number | null;
+  sugarGPerServing?: number | null;
+  calorieKcalPerServing?: number | null;
 }, id = 0): VariantDraft {
   const draft = newVariant(id, brandLabel(recipe.brand) || "공통");
   draft.sizeLabel = recipe.sizeLabel ?? "";
@@ -128,7 +148,7 @@ export function duplicateBrands(
 }
 
 type NutritionField = (typeof nutritionFields)[number][0];
-type SavedVariant = Partial<Record<NutritionField, number>> & {
+type SavedVariant = Partial<Record<NutritionField, number | null>> & {
   id: string;
   brand?: string | null;
   sizeLabel?: string | null;
@@ -136,6 +156,6 @@ type SavedVariant = Partial<Record<NutritionField, number>> & {
 
 export type NutritionEdit = {
   id: string;
-  changes: Partial<Record<NutritionField, number>> & { sizeLabel?: string | null };
+  changes: Partial<Record<NutritionField, number | null>> & { sizeLabel?: string | null };
   recalculate?: { mlPerServing: number; calorieKcalPerServing: number };
 };

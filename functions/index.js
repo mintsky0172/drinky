@@ -19,3 +19,13 @@ exports.syncDrinkPopularity = onDocumentWritten(
     );
   },
 );
+
+// Firebase Auth user deletion events are first-generation triggers.
+const functions = require("firebase-functions/v1");
+const { cleanupDeletedAccount } = require("./accountCleanup");
+
+exports.cleanupDeletedAccount = functions
+  .region("asia-northeast3")
+  .runWith({ failurePolicy: true, timeoutSeconds: 540 })
+  .auth.user()
+  .onDelete((user) => cleanupDeletedAccount(getFirestore(), user.uid));
