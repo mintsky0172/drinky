@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isExistingRecipe, recipeDocumentId } from "../seed/recipeIdentity";
 import {
-  brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
+  brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
   multiBrandNames, recipesForBrand, recipeSizes, resolveSizeSelection, sizeDescription,
 } from "../src/lib/recipeBrand";
 import { duplicateBrands, existingVariant, newVariant, prepareVariants } from "../src/features/admin/recipeVariants";
@@ -341,4 +341,13 @@ test("size selection keeps snapshots and never picks an arbitrary default for co
   assert.equal(resolveSizeSelection(catalog, { name: "라떼", brand: "" }).picked, null);
   assert.equal(resolveSizeSelection(catalog, saved).picked, saved);
   assert.deepEqual(resolveSizeSelection([otherSize], saved).sizes, [saved, otherSize]);
+});
+
+test("search orders distinct brands by Korean display name regardless of drink sort order", () => {
+  const rows = ["compose", "스타벅스", "mega", "공차", "메가커피", null, "paik"]
+    .map((brand) => ({ name: "라떼", brand }));
+  for (const items of [rows, [...rows].reverse()]) {
+    const labels = distinctBrandChoices(items).map((item) => brandLabel(item.brand) || "공통");
+    assert.deepEqual(labels, ["공차", "공통", "메가커피", "빽다방", "스타벅스", "컴포즈커피"]);
+  }
 });

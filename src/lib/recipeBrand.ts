@@ -128,7 +128,9 @@ export function distinctBrandChoices<T extends BrandRecipe>(matches: T[]) {
     const key = brandKey(recipe.brand);
     if (!brands.has(key)) brands.set(key, recipe);
   }
-  return Array.from(brands.values());
+  return Array.from(brands.values()).sort((a, b) =>
+    (brandLabel(a.brand) || "공통").localeCompare(brandLabel(b.brand) || "공통", "ko"),
+  );
 }
 
 export type DrinkChoice = Pick<BrandRecipe, "name" | "brand">;
