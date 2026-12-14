@@ -16,6 +16,14 @@ export type DrinkRecipe = {
   sugarGPerBase: number; // baseMl 기준 당
 };
 
+export type RecipeSnapshot = {
+  brand: string | null;
+  mlPerServing: number;
+  caffeineMgPerServing: number;
+  sugarGPerServing: number;
+  calorieKcalPerServing: number;
+};
+
 // Firestore entries 문서 스키마
 export type EntryDoc = {
   dateKey: string; // YYYY-MM-DD;
@@ -26,6 +34,8 @@ export type EntryDoc = {
   drinkId?: string;
   drinkName: string;
 
+  recipeSnapshot?: RecipeSnapshot | null;
+  // 기존 장소 입력값. 레시피 브랜드와 별도로 유지한다.
   brandLabel?: string | null;
   brandNormalized?: string | null;
 

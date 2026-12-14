@@ -1,3 +1,4 @@
+import { brandLabel as toBrandLabel } from "@/src/lib/recipeBrand";
 import AppText from "@/src/components/ui/AppText";
 import DrinkSearchModal, {
   type SearchableDrinkItem,
@@ -31,23 +32,6 @@ const REPORT_TYPES: { key: ReportType; label: string}[] = [
     { key: "new_drink", label: "새로운 음료 제보"},
     { key: "discontinued_drink", label: "단종된 음료 제보"},
 ];
-
-function toBrandLabel(raw: string | null | undefined) {
-    const brand = raw?.trim().toLowerCase();
-    if (!brand) return "";
-
-    const labelMap: Record<string, string> = {
-        starbucks: "스타벅스",
-        mega: "메가커피",
-        compose: "컴포즈커피",
-        paik: "빽다방",
-        gongcha: "공차",
-        oozy: "우지커피",
-        twosome: '투썸플레이스',
-    };
-
-    return labelMap[brand] ?? raw ?? "";
-}
 
 export default function NewReportScreen() {
     const router = useRouter();

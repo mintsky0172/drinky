@@ -45,6 +45,7 @@ function toGuestEntry(entry: EntryWritePayload): GuestEntry {
     id: randomGuestEntryId(),
     drinkId: entry.drinkId ?? null,
     drinkName: entry.drinkName,
+    recipeSnapshot: entry.recipeSnapshot ?? null,
     brandLabel: entry.brandLabel ?? null,
     brandNormalized: entry.brandNormalized ?? null,
     iconKey: entry.iconKey,
@@ -113,7 +114,13 @@ export async function updateEntry(entryId: string, patch: Partial<EntryDoc>) {
   if (mode === "authenticated" && isAuthed()) {
     return updateCloudEntry(entryId, patch);
   }
-  return updateGuestEntry(entryId, patch);
+  const { consumedAt, createdAt, updatedAt, ...fields } = patch;
+  return updateGuestEntry(entryId, {
+    ...fields,
+    ...(consumedAt && { consumedAt: serializeDateLike(consumedAt) }),
+    ...(createdAt && { createdAt: serializeDateLike(createdAt) }),
+    updatedAt: serializeDateLike(updatedAt),
+  });
 }
 
 export async function deleteEntry(entryId: string) {

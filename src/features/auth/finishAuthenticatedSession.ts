@@ -83,6 +83,7 @@ async function migrateGuestDataToUser(uid: string) {
       updatedAt: parseStoredDate(entry.updatedAt) ?? serverTimestamp(),
       drinkId: entry.drinkId ?? null,
       drinkName: entry.drinkName,
+      recipeSnapshot: entry.recipeSnapshot ?? null,
       brandLabel: entry.brandLabel ?? null,
       brandNormalized: entry.brandNormalized ?? null,
       iconKey: entry.iconKey,

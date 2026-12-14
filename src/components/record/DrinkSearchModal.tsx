@@ -1,3 +1,4 @@
+import { drinkLabel, matchesDrink } from "@/src/lib/recipeBrand";
 import {
   Modal,
   Pressable,
@@ -114,16 +115,7 @@ const DrinkSearchModal = ({
         if (!inCategory) return false;
         if (!q) return true;
 
-        const inName = item.name.toLowerCase().includes(q);
-        const inNormalized =
-          item.normalizedName?.toLowerCase().includes(q) ?? false;
-        const inAliases =
-          item.aliases?.some((a) => a.toLowerCase().includes(q)) ?? false;
-        const inKeywords =
-          item.searchKeywords?.some((k) => k.toLowerCase().includes(q)) ??
-          false;
-
-        return inName || inNormalized || inAliases || inKeywords;
+        return matchesDrink(item, q);
       })
       .sort(compareBySort);
   }, [items, query, selectedCategory, sortMode]);
@@ -149,7 +141,7 @@ const DrinkSearchModal = ({
           ellipsizeMode="tail"
           lineBreakStrategyIOS="hangul-word"
         >
-          {item.name}
+          {drinkLabel(item.name, item.brand)}
         </Text>
       </Pressable>
       {index < filtered.length - 1 ? <View style={styles.sep} /> : null}
@@ -196,7 +188,7 @@ const DrinkSearchModal = ({
         <View style={styles.searchInputWrap}>
           {!query ? (
             <Text pointerEvents="none" style={styles.searchPlaceholder}>
-              음료 이름을 검색해 주세요
+              음료 이름이나 브랜드를 검색해 주세요
             </Text>
           ) : null}
           <TextField

@@ -1,3 +1,4 @@
+import { drinkLabel } from "@/src/lib/recipeBrand";
 import AppText from "@/src/components/ui/AppText";
 import { COLORS } from "@/src/constants/colors";
 import {
@@ -45,6 +46,7 @@ type EntryRecord = {
   id: string;
   dateKey: string;
   drinkName: string;
+  recipeSnapshot?: { brand?: string | null } | null;
   category?: string;
   totalMl?: number;
   totalCaffeineMg: number;
@@ -106,6 +108,7 @@ function toEntryRecord(raw: any): EntryRecord {
     totalSugarG: Number(raw.totalSugarG ?? 0),
     totalCalorieKcal: Number(raw.totalCalorieKcal ?? 0),
     isWaterOnly: Boolean(raw.isWaterOnly),
+    recipeSnapshot: raw.recipeSnapshot ?? null,
     drinkId: raw.drinkId ?? null,
     drinkIconKey: raw.drinkIconKey ?? null,
     iconKey: raw.iconKey ?? null,
@@ -306,6 +309,7 @@ function Calendar() {
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as {
           name?: string;
+          brand?: string;
           category?: string;
           drinkIconKey?: string;
           iconUrl?: string | null;
@@ -328,7 +332,7 @@ function Calendar() {
         };
 
         nextById[recipe.id] = recipe;
-        nextByName[name.toLowerCase()] = recipe;
+        if (!data.brand) nextByName[name.toLowerCase()] = recipe;
       });
 
       setRecipesById(nextById);
@@ -401,6 +405,7 @@ function Calendar() {
             totalSugarG: Number(data.totalSugarG ?? 0),
             totalCalorieKcal: Number(data.totalCalorieKcal ?? 0),
             isWaterOnly: Boolean(data.isWaterOnly),
+            recipeSnapshot: data.recipeSnapshot ?? null,
             drinkId: data.drinkId ?? null,
             drinkIconKey: data.drinkIconKey ?? null,
             iconKey: data.iconKey ?? null,
@@ -1004,7 +1009,7 @@ function Calendar() {
                         />
                         <View style={styles.entryInfo}>
                           <AppText style={styles.entryName}>
-                            {entry.drinkName}
+                            {drinkLabel(entry.drinkName, entry.recipeSnapshot?.brand)}
                           </AppText>
                           <AppText style={styles.entryMeta}>
                             {amountText}

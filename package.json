@@ -3,6 +3,7 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "scripts": {
+    "test:recipes": "ts-node -P seed/tsconfig.recipes.json scripts/recipeBrand.test.ts",
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",
@@ -12,12 +13,12 @@
     "icons:gen": "ts-node scripts/generateDrinkIcons.ts && ts-node scripts/generateIconLabels.ts",
     "icons:labels": "ts-node scripts/generateIconLabels.ts",
     "seed:recipes:gen": "ts-node seed/generateRecipes.ts",
-    "seed:recipes:up": "ts-node seed/uploadRecipes.ts",
+    "seed:recipes:up": "ts-node -P seed/tsconfig.recipes.json seed/uploadRecipes.ts",
     "seed:recipes:order": "ts-node seed/backfillRecipeRegistrationOrder.ts",
     "entries:calories:recalculate": "ts-node seed/recalculateRecipeEntryCalories.ts",
     "seed:recipes": "npm run seed:recipes:gen && npm run seed:recipes:up",
     "seed:popularity:sync": "ts-node seed/syncRecipePopularity.ts",
-    "seed:recipes:validate": "ts-node seed/validateRecipes.ts",
+    "seed:recipes:validate": "ts-node -P seed/tsconfig.recipes.json seed/validateRecipes.ts",
     "seed:recipes:safe": "npm run seed:recipes:validate && npm run seed:recipes:up"
   },
   "dependencies": {

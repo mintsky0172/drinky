@@ -1,5 +1,6 @@
 import { cert, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { isExistingRecipe, recipeDocumentId, recipeFileName } from "./recipeIdentity";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -13,21 +14,6 @@ type RecipeSeed = {
   [k: string]: any;
 };
 
-function mergeRecipes(seedRecipes: RecipeSeed[], manualRecipes: RecipeSeed[]) {
-  const byId = new Map<string, RecipeSeed>();
-
-  seedRecipes.forEach((recipe) => {
-    if (recipe?.id) byId.set(recipe.id, recipe);
-  });
-
-  // manual 파일의 동일 id는 seed 값을 덮어씀
-  manualRecipes.forEach((recipe) => {
-    if (recipe?.id) byId.set(recipe.id, recipe);
-  });
-
-  return Array.from(byId.values());
-}
-
 async function commitInChunks(docs: RecipeSeed[], chunkSize = 450) {
   for (let i = 0; i < docs.length; i += chunkSize) {
     const chunk = docs.slice(i, i + chunkSize);
@@ -35,7 +21,7 @@ async function commitInChunks(docs: RecipeSeed[], chunkSize = 450) {
 
     chunk.forEach((recipe, index) => {
       const ref = db.collection("recipes").doc(recipe.id);
-      batch.set(
+      batch.create(
         ref,
         {
           ...recipe,
@@ -44,7 +30,6 @@ async function commitInChunks(docs: RecipeSeed[], chunkSize = 450) {
           createdAt: FieldValue.serverTimestamp(),
           isPublic: true,
         },
-        { merge: true },
       );
     });
 
@@ -59,19 +44,22 @@ async function filterOnlyNewRecipes(
   docs: RecipeSeed[],
   chunkSize = 300,
 ): Promise<{ newDocs: RecipeSeed[]; existingCount: number }> {
-  const existingIds = new Set<string>();
+  const existing = new Map<string, string | null>();
 
   for (let i = 0; i < docs.length; i += chunkSize) {
     const chunk = docs.slice(i, i + chunkSize);
-    const refs = chunk.map((recipe) => db.collection("recipes").doc(recipe.id));
+    const ids = new Set(chunk.flatMap((r) => [r.id, recipeDocumentId(r)]));
+    const refs = Array.from(ids, (id) => db.collection("recipes").doc(id));
     const snaps = await db.getAll(...refs);
     snaps.forEach((snap) => {
-      if (snap.exists) existingIds.add(snap.id);
+      if (snap.exists) existing.set(snap.id, snap.get("brand") ?? null);
     });
   }
 
-  const newDocs = docs.filter((recipe) => !existingIds.has(recipe.id));
-  return { newDocs, existingCount: existingIds.size };
+  const newDocs = docs
+    .filter((recipe) => !isExistingRecipe(recipe, existing))
+    .map((recipe) => ({ ...recipe, id: recipeDocumentId(recipe) }));
+  return { newDocs, existingCount: docs.length - newDocs.length };
 }
 
 const serviceAccountPath = path.resolve(
@@ -87,18 +75,15 @@ initializeApp({
 const db = getFirestore();
 
 async function main() {
-  const manualPath = path.resolve(process.cwd(), "seed/brand/paik.json");
-
-  const manualRecipes = fs.existsSync(manualPath)
-    ? readJson<RecipeSeed[]>(manualPath)
-    : [];
-  const recipes = mergeRecipes([], manualRecipes).filter(
-    (r) => typeof r?.id === "string" && r.id.trim().length > 0,
-  );
-
-  console.log(
-    `Loaded ${recipes.length} recipes (manual only: ${manualRecipes.length})`,
-  );
+  const file = path.resolve(process.cwd(), "seed/brand", recipeFileName());
+  const recipes = readJson<RecipeSeed[]>(file);
+  const ids = new Set<string>();
+  for (const recipe of recipes) {
+    if (!recipe.id?.trim()) throw new Error("Missing recipe ID");
+    const id = recipeDocumentId(recipe);
+    if (ids.has(id)) throw new Error(`Duplicate recipe ID: ${id}`);
+    ids.add(id);
+  }
 
   const { newDocs, existingCount } = await filterOnlyNewRecipes(recipes);
   console.log(

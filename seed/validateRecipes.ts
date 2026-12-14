@@ -1,9 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { fileURLToPath } from "url";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { recipeDocumentId, recipeFileName } from "./recipeIdentity";
 
 type Category =
   | "ade"
@@ -82,14 +79,6 @@ function extractGeneratedDrinkKeys(filePath: string) {
   );
 }
 
-function getJsonFiles(dir: string) {
-  return fs
-    .readdirSync(dir)
-    .filter((name) => name.endsWith(".json"))
-    .filter((name) => name !== "serviceAccountKey.json")
-    .map((name) => path.join(dir, name));
-}
-
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
 }
@@ -130,19 +119,7 @@ function main() {
     "INGREDIENT_ICONS",
   );
 
-  const jsonFiles = getJsonFiles(seedDir).filter((file) => {
-    const base = path.basename(file);
-    return (
-      base.includes("gongcha") 
-    );
-  });
-
-  if (jsonFiles.length === 0) {
-    console.log(
-      "검사할 JSON 파일이 없어요. 현재는 seed/brand 안의 브랜드 JSON만 검사해요.",
-    );
-    process.exit(0);
-  }
+  const jsonFiles = [path.join(seedDir, recipeFileName())];
 
   const loaded: LoadedRecipe[] = [];
   const errors: string[] = [];
@@ -275,9 +252,10 @@ function main() {
 
     // id 중복 체크
     if (recipe.id) {
-      const arr = idMap.get(recipe.id) ?? [];
+      const id = recipeDocumentId(recipe);
+      const arr = idMap.get(id) ?? [];
       arr.push(row);
-      idMap.set(recipe.id, arr);
+      idMap.set(id, arr);
     }
 
     // 리포트용 카운트

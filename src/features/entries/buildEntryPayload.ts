@@ -1,6 +1,6 @@
 import { serverTimestamp, Timestamp } from "firebase/firestore";
 
-import { toDateKey } from "@/src/lib/dateKey";
+import { toDateKey } from "../../lib/dateKey";
 import type { EntryDoc, SizeLabel, Unit } from "@/src/types/drinky";
 import type { EntryTopping } from "@/src/types/topping";
 import { calculateToppingNutrition } from "../toppings/caculateToppingNutrition";
@@ -23,6 +23,7 @@ export type BuildEntryInput = {
   unit: Unit;
   amount: number;
   memo?: string | null;
+  recipeBrand?: string | null;
   brandLabel?: string | null;
   toppings?: EntryTopping[];
 };
@@ -121,6 +122,13 @@ export default function buildEntryPayload(
     ...(input.sizeLabel ? { sizeLabel: input.sizeLabel } : {}),
     ...(input.iconKey ? { iconKey: input.iconKey } : { iconKey: "default" }),
     calendarIconUrl: input.calendarIconUrl?.trim() || null,
+    recipeSnapshot: {
+      brand: input.recipeBrand?.trim() || null,
+      mlPerServing: safeMlPerServing,
+      caffeineMgPerServing: caffeinePerServing,
+      sugarGPerServing: sugarPerServing,
+      calorieKcalPerServing: caloriePerServing,
+    },
     brandLabel: rawBrandLabel || null,
     brandNormalized: rawBrandLabel ? rawBrandLabel.toLowerCase() : null,
     isWaterOnly,

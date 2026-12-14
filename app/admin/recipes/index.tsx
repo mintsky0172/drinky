@@ -1,3 +1,4 @@
+import { brandLabel } from "@/src/lib/recipeBrand";
 import {
   FlatList,
   Image,
@@ -91,16 +92,6 @@ const CATEGORY_LABEL_MAP: Record<string, string> = {
   frappe: "프라페",
 };
 
-const BRAND_LABEL_MAP: Record<string, string> = {
-  starbucks: "스타벅스",
-  mega: "메가커피",
-  compose: "컴포즈커피",
-  paik: "빽다방",
-  gongcha: "공차",
-  oozy: "우지커피",
-  twosome: '투썸플레이스',
-};
-
 const SORT_OPTIONS: { key: SortOption; label: string }[] = [
   { key: "name", label: "이름순" },
   { key: "brand", label: "브랜드순" },
@@ -115,8 +106,7 @@ function getCategoryLabel(category?: string) {
 }
 
 function getBrandLabel(brand?: string) {
-  if (!brand) return "공통";
-  return BRAND_LABEL_MAP[brand] ?? brand;
+  return brandLabel(brand) || "공통";
 }
 
 function getCreatedAtMs(createdAt: unknown) {
@@ -245,7 +235,8 @@ const AdminRecipesScreen = () => {
 
         return (
           item.name.toLowerCase().includes(q) ||
-          (item.brand ?? "").toLowerCase().includes(q)
+          (item.brand ?? "").toLowerCase().includes(q) ||
+          getBrandLabel(item.brand).toLowerCase().includes(q)
         );
       })
       .sort((a, b) => a.name.localeCompare(b.name, "ko"));

@@ -1,3 +1,4 @@
+import { drinkLabel, brandKey } from "@/src/lib/recipeBrand";
 import {
   Alert,
   Modal,
@@ -56,6 +57,8 @@ import ToppingSelectModal from "@/src/components/record/ToppingSelectModal";
 import ToppingIcon from "@/src/components/common/ToppingIcon";
 
 type Item = {
+  brand?: string | null;
+  missingRecipeId?: boolean;
   id: string;
   name: string;
   category?: string;
@@ -271,7 +274,7 @@ function buildFallbackItemFromEntry(entry: any): Item | null {
   const drinkName = String(entry?.drinkName ?? "").trim();
   if (!drinkName) return null;
 
-  const servings = Math.max(1, Number(entry?.servings ?? 1));
+  const servings = Number(entry?.servings) || 1;
   const totalMl = Math.max(0, Number(entry?.totalMl ?? 0));
   const unit = entry?.unit === "ml" ? "ml" : "cup";
   const mlPerServing =
@@ -286,7 +289,9 @@ function buildFallbackItemFromEntry(entry: any): Item | null {
     Math.max(0, Number(total ?? 0) - toppingTotal) / safeRatio;
 
   return {
-    id: String(entry?.drinkId ?? `entry-${drinkName}`),
+    id: entry.drinkId || JSON.stringify([drinkName, entry.recipeSnapshot?.brand]),
+    missingRecipeId: !entry.drinkId,
+    isWaterOnly: Boolean(entry.isWaterOnly),
     name: drinkName,
     category: entry?.category as string | undefined,
     drinkIconKey: resolveDrinkIconKey({
@@ -310,9 +315,10 @@ function buildFallbackItemFromEntry(entry: any): Item | null {
     ),
     sugarGPerServing: basePerServing(entry.totalSugarG, toppingNutrition.sugar),
     calorieKcalPerServing: basePerServing(
-      entry.totalCaloriesKcal,
+      entry.totalCalorieKcal ?? entry.totalCaloriesKcal,
       toppingNutrition.calories,
     ),
+    ...entry.recipeSnapshot,
   };
 }
 
@@ -387,8 +393,16 @@ const RecordCreateScreen = () => {
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [picked, setPicked] = useState<Item | null>(null);
   const [recipeItems, setRecipeItems] = useState<Item[]>([]);
+  const [selected, setSelected] = useState<Item | null>(null);
+  // Legacy records did not save the brand. Only the original ID can supply it.
+  const picked = useMemo(() => {
+    if (!selected || selected.brand !== undefined || selected.missingRecipeId) {
+      return selected;
+    }
+    const original = recipeItems.find((recipe) => recipe.id === selected.id);
+    return original ? { ...selected, brand: original.brand } : selected;
+  }, [selected, recipeItems]);
   const [entryHistory, setEntryHistory] = useState<any[]>([]);
 
   // 폼 상태
@@ -397,7 +411,7 @@ const RecordCreateScreen = () => {
     mergeDatePart(initialSelectedDate, new Date()),
   );
 
-  const [brand, setBrand] = useState<string>("");
+  const [location, setLocation] = useState<string>("");
 
   const [servings, setServings] = useState<string>("1");
   const [unit, setUnit] = useState<string>("cup");
@@ -497,6 +511,7 @@ const RecordCreateScreen = () => {
           const data = d.data() as any;
           return {
             id: d.id,
+            brand: data.brand?.trim() || null,
             name: (data.name as string) ?? "",
             category: data.category as string | undefined,
             normalizedName: data.normalizedName as string | undefined,
@@ -585,7 +600,7 @@ const RecordCreateScreen = () => {
     const consumedDate =
       typeof (editEntry.consumedAt as any)?.toDate === "function"
         ? (editEntry.consumedAt as any).toDate()
-        : new Date();
+        : new Date(editEntry.consumedAt ?? Date.now());
     const selectedOnlyDate = new Date(
       consumedDate.getFullYear(),
       consumedDate.getMonth(),
@@ -594,25 +609,15 @@ const RecordCreateScreen = () => {
 
     setDate(selectedOnlyDate);
     setConsumedAt(consumedDate);
-    setBrand(editEntry.brandLabel ?? "");
+    setLocation(editEntry.brandLabel ?? "");
     setServings(String(editEntry.servings ?? 1));
     setUnit(editEntry.unit ?? "cup");
     setMemo(editEntry.memo ?? "");
     setSearch(editEntry.drinkName ?? "");
     setSearchQuery(editEntry.drinkName ?? "");
 
-    const matched =
-      recipeItems.find((item) => item.id === editEntry.drinkId) ??
-      recipeItems.find(
-        (item) =>
-          item.name.trim().toLowerCase() ===
-          String(editEntry.drinkName ?? "")
-            .trim()
-            .toLowerCase(),
-      );
-
-    setPicked(matched ?? buildFallbackItemFromEntry(editEntry));
-  }, [editEntry, recipeItems]);
+    setSelected(buildFallbackItemFromEntry(editEntry));
+  }, [editEntry]);
 
   useEffect(() => {
     if (!user) {
@@ -710,10 +715,13 @@ const RecordCreateScreen = () => {
   };
 
   const onPick = (item: Item) => {
-    if (picked?.id !== item.id) {
+    if (
+      picked?.id !== item.id ||
+      brandKey(picked?.brand) !== brandKey(item.brand)
+    ) {
       setSelectedToppings([]);
     }
-    setPicked(item);
+    setSelected(item);
     setSearch(item.name);
     setSearchQuery(item.name);
     setSearchModalOpen(false);
@@ -728,67 +736,22 @@ const RecordCreateScreen = () => {
   }, [recipeItems]);
 
   const { frequentItems, recentItems } = useMemo(() => {
-    const byRecipeId = new Map<string, Item>();
-    const byName = new Map<string, Item>();
-    recipeItems.forEach((item) => {
-      byRecipeId.set(item.id, item);
-      byName.set(item.name.trim().toLowerCase(), item);
-    });
-
-    const getResolvedItem = (entry: any, index: number): Item | null => {
-      const drinkName = String(entry?.drinkName ?? "").trim();
-      if (!drinkName) return null;
-
-      const drinkId =
-        typeof entry?.drinkId === "string" ? entry.drinkId : undefined;
-      const matched =
-        (drinkId ? byRecipeId.get(drinkId) : undefined) ??
-        byName.get(drinkName.toLowerCase());
-
-      const category =
-        (entry?.category as string | undefined) ?? matched?.category;
-      const isWaterOnly = Boolean(entry?.isWaterOnly ?? matched?.isWaterOnly);
-      const drinkIconKey = resolveDrinkIconKey({
-        drinkIconKey:
-          matched?.drinkIconKey ?? (entry?.drinkIconKey as string | undefined),
-        name: matched?.name ?? drinkName,
-        category,
-        isWaterOnly,
-      });
-
-      return {
-        id: matched?.id ?? drinkId ?? `history-${index}-${drinkName}`,
-        name: matched?.name ?? drinkName,
-        category,
-        normalizedName: matched?.normalizedName,
-        aliases: matched?.aliases,
-        searchKeywords: matched?.searchKeywords,
-        drinkIconKey,
-        iconUrl: matched?.iconUrl ?? null,
-        ingredientIconUrl:
-          (entry?.calendarIconUrl as string | undefined) ??
-          matched?.ingredientIconUrl ??
-          null,
-        calendarIconKey: resolveCalendarIconKey({
-          calendarIconKey: entry?.iconKey ?? matched?.calendarIconKey,
-          name: matched?.name ?? drinkName,
-          category,
-          isWaterOnly,
-        }),
-        mlPerServing: matched?.mlPerServing,
-        caffeineMgPerServing: matched?.caffeineMgPerServing,
-        sugarGPerServing: matched?.sugarGPerServing,
-        calorieKcalPerServing: matched?.calorieKcalPerServing,
-        isWaterOnly,
-      };
+    const byRecipeId = new Map(recipeItems.map((item) => [item.id, item]));
+    const getResolvedItem = (entry: any): Item | null => {
+      const recipe = byRecipeId.get(entry.drinkId);
+      if (recipe && (!entry.recipeSnapshot ||
+          brandKey(recipe.brand) === brandKey(entry.recipeSnapshot.brand))) {
+        return recipe;
+      }
+      return buildFallbackItemFromEntry(entry);
     };
 
     const recent: Item[] = [];
     const seenRecent = new Set<string>();
-    entryHistory.forEach((entry, index) => {
-      const item = getResolvedItem(entry, index);
+    entryHistory.forEach((entry) => {
+      const item = getResolvedItem(entry);
       if (!item) return;
-      const key = item.id || item.name.trim().toLowerCase();
+      const key = JSON.stringify([item.id, brandKey(item.brand)]);
       if (seenRecent.has(key)) return;
       seenRecent.add(key);
       recent.push(item);
@@ -798,10 +761,10 @@ const RecordCreateScreen = () => {
       string,
       { item: Item; count: number; latestMs: number }
     >();
-    entryHistory.forEach((entry, index) => {
-      const item = getResolvedItem(entry, index);
+    entryHistory.forEach((entry) => {
+      const item = getResolvedItem(entry);
       if (!item) return;
-      const key = item.id || item.name.trim().toLowerCase();
+      const key = JSON.stringify([item.id, brandKey(item.brand)]);
       const consumedAtMs =
         typeof entry?.consumedAt?.toMillis === "function"
           ? Number(entry.consumedAt.toMillis())
@@ -845,7 +808,8 @@ const RecordCreateScreen = () => {
     try {
       const payload = buildEntryPayload({
         drinkName: picked.name,
-        drinkId: picked.id,
+        drinkId: picked.missingRecipeId ? null : picked.id,
+        recipeBrand: picked.brand,
         iconKey: resolveCalendarIconKey({
           calendarIconKey: picked.calendarIconKey,
           name: picked.name,
@@ -867,7 +831,7 @@ const RecordCreateScreen = () => {
 
         memo,
         toppings: selectedToppings,
-        brandLabel: brand,
+        brandLabel: location,
       });
 
       if (isEditMode) {
@@ -991,20 +955,20 @@ const RecordCreateScreen = () => {
               </Pressable>
             </View>
             <Pressable style={styles.fieldRow} onPress={onSearch}>
-              <Text style={styles.fieldTextMuted}>
-                {picked?.name ?? "음료를 검색해 주세요"}
+              <Text style={styles.fieldTextMuted} numberOfLines={1}>
+                {picked ? drinkLabel(picked.name, picked.brand) : "음료를 검색해 주세요"}
               </Text>
               <Image source={searchIcon} style={styles.icon} />
             </Pressable>
 
-            {/* 브랜드(선택) */}
+            {/* 장소(선택) */}
             <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
               어디서 마셨나요? (선택)
             </Text>
             <PlaceholderTextField
-              value={brand}
-              onChangeText={setBrand}
-              placeholder="예) 집, 회사, 스타벅스"
+              value={location}
+              onChangeText={setLocation}
+              placeholder="예) 집, 회사, 카페"
               style={styles.brandInput}
               placeholderStyle={styles.brandPlaceholder}
             />
@@ -1362,9 +1326,9 @@ const RecordCreateScreen = () => {
             }}
             onContinue={() => {
               setSaveDone(false);
-              setPicked(null);
+              setSelected(null);
               setSearch("");
-              setBrand("");
+              setLocation("");
               setServings("1");
               setUnit("cup");
               setSizeLabel("M");
@@ -1489,6 +1453,7 @@ const styles = StyleSheet.create({
   },
   fieldText: { ...TYPOGRAPHY.preset.body, color: COLORS.semantic.textPrimary },
   fieldTextMuted: {
+    flexShrink: 1,
     ...TYPOGRAPHY.preset.body,
     color: COLORS.semantic.textSecondary,
   },

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { SizeLabel, Unit } from "@/src/types/drinky";
+import type { RecipeSnapshot, SizeLabel, Unit } from "@/src/types/drinky";
 import type { EntryTopping } from "@/src/types/topping";
 
 const GUEST_ENTRIES_KEY = "guestEntries";
@@ -8,6 +8,7 @@ export type GuestEntry = {
   id: string;
   drinkId?: string | null;
   drinkName: string;
+  recipeSnapshot?: RecipeSnapshot | null;
   brandLabel?: string | null;
   brandNormalized?: string | null;
   iconKey: string;

@@ -56,6 +56,7 @@ async function main() {
 
       entriesSnap.docs.slice(i, i + 450).forEach((entrySnap) => {
         const entry = entrySnap.data() as Record<string, unknown>;
+        if (entry.recipeSnapshot) return;
         const toppings = (entry.toppings ?? []) as EntryTopping[];
         const toppingNutrition = calculateToppingNutrition(toppings);
         batch.update(entrySnap.ref, {

@@ -252,11 +252,14 @@ async function recalculateRecipeEntryCalories(
   );
   const snapshot = await getDocs(entriesQuery);
 
+  let updated = 0;
   for (let i = 0; i < snapshot.docs.length; i += 450) {
     const batch = writeBatch(db);
 
     snapshot.docs.slice(i, i + 450).forEach((entryDoc) => {
       const entry = entryDoc.data() as Record<string, unknown>;
+      if (entry.recipeSnapshot) return;
+      updated++;
       const servingRatio = getServingRatio(entry, servingMl);
       const toppings = (entry.toppings ?? []) as EntryTopping[];
       const toppingNutrition = calculateToppingNutrition(toppings);
@@ -271,7 +274,7 @@ async function recalculateRecipeEntryCalories(
     await batch.commit();
   }
 
-  return snapshot.size;
+  return updated;
 }
 
 export async function createRecipe(input: CreateRecipeInput, adminUid: string) {
