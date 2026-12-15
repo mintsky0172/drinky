@@ -8,39 +8,28 @@ import { listGuestEntries, type GuestEntry } from "./repositories/guestEntriesRe
 import { guestFavorites, saveGuestFavorites } from "./repositories/guestFavorites";
 import { quickLists, type QuickDrink } from "./quickDrinks";
 
-export function useQuickDrinks() {
+export function useDrinkFavorites(enabled = true) {
   const { user, initializing } = useAuth();
   const uid = user?.uid;
-  const [history, setHistory] = useState<(EntryDoc | GuestEntry)[] | null>(null);
   const [favorites, setFavorites] = useState<QuickDrink[] | null>(null);
   const [failed, setFailed] = useState(false);
   const writing = useRef(false);
 
   useEffect(() => {
-    setHistory(null);
     setFavorites(null);
     setFailed(false);
-    if (initializing) return;
+    if (!enabled || initializing) return;
     if (!uid) {
       let active = true;
-      Promise.all([listGuestEntries(), guestFavorites()]).then(([entries, saved]) => {
-        if (!active) return;
-        setHistory(entries.slice(0, 200));
-        setFavorites(saved);
+      guestFavorites().then(saved => {
+        if (active) setFavorites(saved);
       }).catch(() => { if (active) setFailed(true); });
       return () => { active = false; };
     }
-    const profile = doc(db, "users", uid);
-    const recent = query(collection(profile, "entries"), orderBy("consumedAt", "desc"), limit(200));
-    const fail = () => setFailed(true);
-    const stopHistory = onSnapshot(recent, snap => {
-      setHistory(snap.docs.map(d => d.data() as EntryDoc));
-    }, fail);
-    const stopFavorites = onSnapshot(profile, snap => setFavorites(snap.data()?.favoriteDrinks ?? []), fail);
-    return () => { stopHistory(); stopFavorites(); };
-  }, [uid, initializing]);
-
-  const lists = useMemo(() => quickLists(history ?? []), [history]);
+    return onSnapshot(doc(db, "users", uid),
+      snap => setFavorites(snap.data()?.favoriteDrinks ?? []),
+      () => setFailed(true));
+  }, [uid, initializing, enabled]);
 
   async function toggleFavorite(drink: QuickDrink) {
     if (!favorites || writing.current) return;
@@ -63,5 +52,33 @@ export function useQuickDrinks() {
     }
   }
 
-  return { ...lists, favorites: favorites ?? [], toggleFavorite, failed, loading: !history || !favorites };
+  return { favorites: favorites ?? [], toggleFavorite, failed, loading: !favorites };
+}
+
+export function useQuickDrinks() {
+  const { user, initializing } = useAuth();
+  const uid = user?.uid;
+  const [history, setHistory] = useState<(EntryDoc | GuestEntry)[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const saved = useDrinkFavorites();
+
+  useEffect(() => {
+    setHistory(null);
+    setFailed(false);
+    if (initializing) return;
+    if (!uid) {
+      let active = true;
+      listGuestEntries().then(entries => {
+        if (active) setHistory(entries.slice(0, 200));
+      }).catch(() => { if (active) setFailed(true); });
+      return () => { active = false; };
+    }
+    const recent = query(collection(db, "users", uid, "entries"), orderBy("consumedAt", "desc"), limit(200));
+    return onSnapshot(recent, snap => {
+      setHistory(snap.docs.map(d => d.data() as EntryDoc));
+    }, () => setFailed(true));
+  }, [uid, initializing]);
+
+  const lists = useMemo(() => quickLists(history ?? []), [history]);
+  return { ...lists, ...saved, failed: failed || saved.failed, loading: !history || saved.loading };
 }

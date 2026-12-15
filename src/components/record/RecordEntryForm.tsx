@@ -44,9 +44,9 @@ type Item = {
   calendarIconKey?: string;
   ingredientIconUrl?: string | null;
   mlPerServing?: number;
-  caffeineMgPerServing?: number;
-  sugarGPerServing?: number;
-  calorieKcalPerServing?: number;
+  caffeineMgPerServing?: number | null;
+  sugarGPerServing?: number | null;
+  calorieKcalPerServing?: number | null;
   isWaterOnly?: boolean;
   createdAtMs?: number;
   popularityScore?: number;

@@ -3,7 +3,7 @@ import type { EntryDoc } from "../../types/drinky";
 import type { GuestEntry } from "./repositories/guestEntriesRepository";
 import { calculateToppingNutrition } from "../toppings/caculateToppingNutrition";
 import { cupLabel } from "./recordForm";
-import buildEntryPayload from "./buildEntryPayload";
+import buildEntryPayload, { type BuildEntryInput } from "./buildEntryPayload";
 
 type HistoryEntry = EntryDoc | GuestEntry;
 
@@ -35,6 +35,28 @@ export function quickDrink(entry: HistoryEntry) {
 }
 
 export type QuickDrink = NonNullable<ReturnType<typeof quickDrink>>;
+
+export type FavoriteRecipe = Pick<BuildEntryInput,
+  "sizeLabel" | "mlPerServing" | "caffeineMgPerServing" | "sugarGPerServing" |
+  "calorieKcalPerServing" | "isWaterOnly"
+> & {
+  id: string;
+  name: string;
+  brand?: string | null;
+  calendarIconKey?: string;
+  ingredientIconUrl?: string | null;
+};
+
+// Match the same one-cup favorite created from history without writing an entry.
+export function recipeFavorite(recipe: FavoriteRecipe) {
+  if (!recipe.name.trim()) return null;
+  const now = new Date();
+  return quickDrink(buildEntryPayload({
+    ...recipe, drinkName: recipe.name, drinkId: recipe.id, recipeBrand: recipe.brand,
+    iconKey: recipe.calendarIconKey, calendarIconUrl: recipe.ingredientIconUrl,
+    amount: 1, unit: "cup", date: now, consumedAt: now,
+  }));
+}
 
 export function quickLists(entries: HistoryEntry[]) {
   // Both repositories supply newest first. Keep the newest snapshot on ties.

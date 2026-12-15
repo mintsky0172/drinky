@@ -1,5 +1,7 @@
-import { brandKey, brandLabel, distinctBrandChoices, groupDrinkResults, matchesDrink, multiBrandNames, searchSizeLabels } from "@/src/lib/recipeBrand";
+import { brandKey, brandLabel, distinctBrandChoices, groupDrinkResults, matchesDrink, multiBrandNames, searchSizeLabels, sizeDescription, sortByVolume } from "@/src/lib/recipeBrand";
 import {
+  Alert,
+  Image,
   Keyboard,
   Modal,
   ScrollView,
@@ -9,6 +11,8 @@ import {
   View,
 } from "react-native";
 import React, { useEffect, useMemo, useState } from "react";
+import { recipeFavorite, type FavoriteRecipe } from "@/src/features/entries/quickDrinks";
+import { useDrinkFavorites } from "@/src/features/entries/useQuickDrinks";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS } from "@/src/constants/colors";
 import { TYPOGRAPHY } from "@/src/constants/typography";
@@ -17,9 +21,7 @@ import DrinkIcon from "@/src/components/common/DrinkIcon";
 import { DRINK_ICONS, DrinkIconKey } from "@/src/constants/icons";
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
 
-export type SearchableDrinkItem = {
-  id: string;
-  name: string;
+export type SearchableDrinkItem = FavoriteRecipe & {
   category?: string;
   normalizedName?: string;
   aliases?: string[];
@@ -28,12 +30,11 @@ export type SearchableDrinkItem = {
   iconUrl?: string | null;
   createdAtMs?: number;
   popularityScore?: number;
-  brand?: string | null;
   mlPerServing?: number;
-  sizeLabel?: string | null;
 };
 
 type Props = {
+  allowFavorites?: boolean;
   title?: string;
   brandFilter?: string | null;
   visible: boolean;
@@ -68,6 +69,7 @@ const SORT_OPTIONS: { key: SortMode; label: string }[] = [
 ];
 
 const DrinkSearchModal = ({
+  allowFavorites = false,
   title = "음료 검색",
   brandFilter = null,
   visible,
@@ -82,6 +84,19 @@ const DrinkSearchModal = ({
   const [sortMode, setSortMode] = useState<SortMode>("name");
   const [sortSelectOpen, setSortSelectOpen] = useState(false);
 
+  const [favoriteKey, setFavoriteKey] = useState<string | null>(null);
+  const { favorites, toggleFavorite, loading, failed } = useDrinkFavorites(visible && allowFavorites);
+  const savedRecipes = useMemo(() => new Map(favorites
+    .filter(drink => drink.drinkId && drink.amount === 1 && drink.unit === "cup" && !drink.toppings?.length)
+    .map(drink => [drink.drinkId, drink])), [favorites]);
+  const toggleRecipe = (recipe: SearchableDrinkItem) => {
+    if (failed || loading) {
+      Alert.alert(failed ? "즐겨찾기를 불러오지 못했어요" : "즐겨찾기를 불러오는 중이에요", "잠시 후 다시 시도해 주세요.");
+      return;
+    }
+    const drink = savedRecipes.get(recipe.id) ?? recipeFavorite(recipe);
+    if (drink) void toggleFavorite(drink);
+  };
   const [choiceKey, setChoiceKey] = useState<string | null>(null);
   const sizeLabels = useMemo(() => searchSizeLabels(items), [items]);
   const multiple = useMemo(() => multiBrandNames(items), [items]);
@@ -108,6 +123,7 @@ const DrinkSearchModal = ({
   }, [available]);
 
   useEffect(() => {
+    setFavoriteKey(null);
     setChoiceKey(null);
     if (!visible) return;
     setSelectedCategory("all");
@@ -141,20 +157,33 @@ const DrinkSearchModal = ({
       .sort(compareBySort);
     return groupDrinkResults(sorted, multiple).map((group) => ({
       ...group,
+      variants: group.choices,
       choices: distinctBrandChoices(group.choices),
     }));
   }, [available, multiple, query, selectedCategory, sortMode]);
 
-  const choosing = choiceKey ? filtered.find((row) => row.key === choiceKey) : undefined;
-  const close = () => choosing ? setChoiceKey(null) : onClose();
+  const chosenKey = favoriteKey ?? choiceKey;
+  const choosing = chosenKey ? filtered.find(row => row.key === chosenKey) : undefined;
+  const close = () => {
+    if (favoriteKey) setFavoriteKey(null);
+    else if (choiceKey) setChoiceKey(null);
+    else onClose();
+  };
 
   const renderItem = ({
-    item: { item, choices, key, hideBrand },
+    item: { item, choices, variants, key, hideBrand },
     index,
-  }: ListRenderItemInfo<(typeof filtered)[number]>) => (
-    <View>
+  }: ListRenderItemInfo<(typeof filtered)[number]>) => {
+    const selected = variants.some(recipe => savedRecipes.has(recipe.id));
+    const favoriteLabel = variants.length > 1 ? "즐겨찾기 선택" : selected ? "즐겨찾기 해제" : "즐겨찾기 추가";
+    const favorite = () => {
+      Keyboard.dismiss();
+      if (variants.length === 1) return toggleRecipe(item);
+      setFavoriteKey(key);
+    };
+    const content = (
       <Pressable
-        style={styles.row}
+        style={[styles.row, styles.drinkButton]}
         accessibilityRole="button"
         accessibilityHint={choices.length > 1 ? "브랜드 선택 목록을 열어요." : undefined}
         onPress={() => {
@@ -198,9 +227,27 @@ const DrinkSearchModal = ({
           </View>
         ) : null}
       </Pressable>
-      {index < filtered.length - 1 ? <View style={styles.sep} /> : null}
-    </View>
-  );
+    );
+    return (
+      <View>
+        <View style={styles.resultRow}>
+          {content}
+          {allowFavorites && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${item.name} ${favoriteLabel}`}
+              accessibilityState={{ selected }}
+              style={styles.favoriteButton}
+              onPress={favorite}
+            >
+              <FavoriteStar selected={selected} />
+            </Pressable>
+          )}
+        </View>
+        {index < filtered.length - 1 ? <View style={styles.sep} /> : null}
+      </View>
+    );
+  };
 
   return (
     <Modal
@@ -279,6 +326,7 @@ const DrinkSearchModal = ({
         <View style={styles.listSection}>
           <FlashList
             data={filtered}
+            extraData={savedRecipes}
             keyboardDismissMode="on-drag"
             automaticallyAdjustKeyboardInsets
             keyExtractor={(row) => row.key}
@@ -366,14 +414,32 @@ const DrinkSearchModal = ({
           <View style={styles.choiceCard}>
             <View style={styles.topBar}>
               <Text style={styles.title} numberOfLines={1}>
-                {choosing.item.name} · 브랜드 선택
+                {choosing.item.name} · {favoriteKey ? "즐겨찾기" : "브랜드 선택"}
               </Text>
               <Pressable accessibilityLabel="닫기" hitSlop={10} onPress={close}>
                 <Ionicons name="close" size={20} color={COLORS.semantic.textPrimary} />
               </Pressable>
             </View>
             <ScrollView>
-              {choosing.choices.map((choice) => (
+              {favoriteKey ? choosing.choices.flatMap(brand =>
+                sortByVolume(choosing.variants.filter(row => brandKey(row.brand) === brandKey(brand.brand))).map(recipe => {
+                  const selected = savedRecipes.has(recipe.id);
+                  return (
+                    <Pressable
+                      key={recipe.id}
+                      style={styles.row}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => toggleRecipe(recipe)}
+                    >
+                      <Text style={styles.rowText}>
+                        {brandLabel(recipe.brand) || "브랜드 없음"} · {sizeDescription(recipe)}
+                      </Text>
+                      <FavoriteStar selected={selected} />
+                    </Pressable>
+                  );
+                })
+              ) : choosing.choices.map((choice) => (
                 <Pressable
                   key={choice.id}
                   style={styles.row}
@@ -435,6 +501,18 @@ const DrinkSearchModal = ({
 };
 
 export default DrinkSearchModal;
+
+function FavoriteStar({ selected }: { selected: boolean }) {
+  return (
+    <Image
+      accessible={false}
+      source={selected
+        ? require("../../../assets/icons/etc/star.png")
+        : require("../../../assets/icons/etc/empty_star.png")}
+      style={[styles.star, !selected && styles.emptyStar]}
+    />
+  );
+}
 
 function CategoryChipSeparator() {
   return <View style={styles.categoryChipSeparator} />;
@@ -604,11 +682,19 @@ const styles = StyleSheet.create({
   selectRowTextActive: {
     color: COLORS.semantic.textPrimary,
   },
+  resultRow: { flexDirection: "row", alignItems: "center" },
+  drinkButton: { flex: 1, minWidth: 0 },
+  favoriteButton: {
+    width: 44, height: 44, alignItems: "center", justifyContent: "center",
+  },
+  // The 64px assets include transparent padding around the star.
+  star: { width: 27, height: 27 },
+  emptyStar: { opacity: 0.35 },
   row: {
+    backgroundColor: COLORS.base.creamPaper,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-start",
-    width: "100%",
     gap: 10,
     paddingVertical: 12,
   },

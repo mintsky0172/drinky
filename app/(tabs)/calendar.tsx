@@ -1352,7 +1352,7 @@ const styles = StyleSheet.create({
   entryHeader: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6,
   },
-  entryList: { gap: 1, backgroundColor: COLORS.ui.divider },
+  entryList: { ...TYPOGRAPHY.preset.body, gap: 1, backgroundColor: COLORS.ui.divider },
   emptyDay: { alignItems: "center", gap: 10, paddingVertical: 12 },
   addEntry: {
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,

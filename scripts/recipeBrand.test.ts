@@ -7,7 +7,7 @@ import {
 } from "../src/lib/recipeBrand";
 import { renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
-import { quickDrink, quickLists, quickDetails, repeatPayload } from "../src/features/entries/quickDrinks";
+import { recipeFavorite, quickDrink, quickLists, quickDetails, repeatPayload } from "../src/features/entries/quickDrinks";
 import { amountInput, convertAmount, cupLabel, recordEditKey, saveBlockReason, stepAmount } from "../src/features/entries/recordForm";
 import { consumedTime, entryDetails } from "../src/lib/calendar/entryDetails";
 import { addMonths, toDateKey } from "../src/lib/calendar/calendarUtils";
@@ -771,4 +771,27 @@ test("removing the opened brand leaves sibling updates and new sizes independent
   const withSize = prepareVariants([remaining, { ...newSize(3, remaining, true), sizeLabel: "L" }], saved);
   assert.deepEqual(withSize.sources, [2]);
   assert.equal(withSize.variants[0].brand, "공차");
+});
+
+test("a search favorite matches a one-cup history favorite and retains its recipe", () => {
+  const recipe = {
+    id: "latte-S", name: "카페라떼", brand: "mega", sizeLabel: "S",
+    mlPerServing: 350, caffeineMgPerServing: 80, sugarGPerServing: 0,
+    calorieKcalPerServing: null, calendarIconKey: "coffee", ingredientIconUrl: "icon",
+  };
+  const favorite = recipeFavorite(recipe)!;
+  assert.equal(favorite.amount, 1);
+  assert.equal(favorite.unit, "cup");
+  assert.deepEqual(favorite.toppings, []);
+  assert.equal(favorite.totalMl, 350);
+  assert.equal(favorite.totalCaffeineMg, 80);
+  assert.equal(favorite.recipeSnapshot?.sugarGPerServing, 0);
+  assert.equal(favorite.recipeSnapshot?.calorieKcalPerServing, null);
+  assert.equal(favorite.calendarIconUrl, "icon");
+  assert.equal(favorite.iconKey, "coffee");
+  const entry = repeatPayload(favorite, new Date());
+  assert.equal(quickDrink({ ...entry, recipeSnapshot: { ...entry.recipeSnapshot!, brand: "메가커피" } })?.id, favorite.id);
+  assert.notEqual(quickDrink({ ...entry, servings: 2 })?.id, favorite.id);
+  assert.notEqual(recipeFavorite({ ...recipe, id: "latte-L", sizeLabel: "L" })?.id, favorite.id);
+  assert.equal(recipeFavorite({ ...recipe, name: " " }), null);
 });

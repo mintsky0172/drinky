@@ -1261,6 +1261,7 @@ const RecordCreateScreen = () => {
 
         {/* 검색/추천 모달 */}
         <DrinkSearchModal
+          allowFavorites
           visible={searchModalOpen}
           brandFilter={searchBrand}
           title={brands.find(({ key }) => key === searchBrand)?.label}
