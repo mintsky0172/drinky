@@ -1,5 +1,8 @@
+import { cupLabel } from "@/src/features/entries/recordForm";
 import type { RecipeSnapshot } from "@/src/types/drinky";
-import { drinkLabel } from "@/src/lib/recipeBrand";
+import { consumedTime, entryDetails } from "@/src/lib/calendar/entryDetails";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import AppText from "@/src/components/ui/AppText";
 import { COLORS } from "@/src/constants/colors";
 import {
@@ -35,7 +38,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import IngredientIcon from "@/src/components/common/IngredientIcon";
-import DrinkIcon from "@/src/components/common/DrinkIcon";
+import CalendarDrinkRow from "@/src/components/calendar/CalendarDrinkRow";
 import { deleteEntry, listEntries } from "@/src/features/entries/entriesApi";
 import { listGuestDailySummariesByDateRange } from "@/src/features/entries/repositories/guestDailySummariesRepository";
 import { getGuestGoals } from "@/src/features/entries/repositories/guestGoalsRepository";
@@ -46,6 +49,7 @@ type EntryRecord = {
   id: string;
   dateKey: string;
   drinkName: string;
+  time: number | null;
   sizeLabel?: string | null;
   recipeSnapshot?: RecipeSnapshot | null;
   category?: string;
@@ -65,6 +69,8 @@ type EntryRecord = {
 };
 
 type RecipeLookupItem = {
+  brand?: string | null;
+  sizeLabel?: string | null;
   id: string;
   name: string;
   drinkIconKey: DrinkIconKey;
@@ -102,6 +108,7 @@ function toEntryRecord(raw: any): EntryRecord {
   return {
     id: raw.id,
     dateKey: raw.dateKey,
+    time: consumedTime(raw.consumedAt),
     drinkName: raw.drinkName ?? "알 수 없는 음료",
     category: raw.category,
     totalMl: Number(raw.totalMl ?? 0),
@@ -270,7 +277,6 @@ function Calendar() {
   const isTablet = width >= 768;
   const calendarIconSize = isTablet ? 64 : 30;
 
-  const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
 
   const [entriesByDateKey, setEntriesByDateKey] = useState<
@@ -287,18 +293,26 @@ function Calendar() {
   >({});
   const [goals, setGoals] = useState<UserGoals>(DEFAULT_GOALS);
 
+  const openRow = React.useRef<SwipeableMethods | null>(null);
+  const [loadedMonth, setLoadedMonth] = useState("");
+  const [failedMonth, setFailedMonth] = useState("");
   const [deleting, setDeleting] = useState(false);
 
-  const monthLabel = useMemo(() => getMonthLabel(currentMonth), [currentMonth]);
+  const monthLabel = useMemo(() => getMonthLabel(selectedDate), [selectedDate]);
 
-  const cells = useMemo(() => buildMonthCells(currentMonth), [currentMonth]);
+  const cells = useMemo(() => buildMonthCells(selectedDate), [selectedDate]);
 
-  const monthRange = useMemo(() => getMonthRange(currentMonth), [currentMonth]);
+  const monthRange = useMemo(() => getMonthRange(selectedDate), [selectedDate]);
 
+  const monthId = JSON.stringify([user?.uid ?? null, monthRange.startKey]);
   const selectedDateKey = useMemo(
     () => toDateKey(selectedDate),
     [selectedDate],
   );
+
+  useEffect(() => {
+    openRow.current = null;
+  }, [selectedDateKey]);
 
   useEffect(() => {
     const recipesRef = collection(db, "recipes");
@@ -312,6 +326,7 @@ function Calendar() {
         const data = docSnap.data() as {
           name?: string;
           brand?: string;
+          sizeLabel?: string;
           category?: string;
           drinkIconKey?: string;
           iconUrl?: string | null;
@@ -323,6 +338,8 @@ function Calendar() {
 
         const recipe: RecipeLookupItem = {
           id: docSnap.id,
+          brand: data.brand,
+          sizeLabel: data.sizeLabel,
           name,
           drinkIconKey: mapRecipeIconKeyToAppKey({
             drinkIconKey: data.drinkIconKey,
@@ -370,14 +387,18 @@ function Calendar() {
         });
 
         setEntriesByDateKey(nextMap);
+        setLoadedMonth(monthId);
+        setFailedMonth("");
       };
 
-      void run();
+      void run().catch(() => {
+        if (!cancelled) setFailedMonth(monthId);
+      });
 
       return () => {
         cancelled = true;
       };
-    }, [initializing, monthRange.endKey, monthRange.startKey, user]),
+    }, [initializing, monthRange.endKey, monthRange.startKey, monthId, user]),
   );
 
   useEffect(() => {
@@ -396,29 +417,7 @@ function Calendar() {
         const nextMap: Record<string, EntryRecord[]> = {};
 
         snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<EntryRecord, "id">;
-          const entry: EntryRecord = {
-            id: docSnap.id,
-            dateKey: data.dateKey,
-            drinkName: data.drinkName ?? "알 수 없는 음료",
-            category: data.category,
-            totalMl: Number(data.totalMl ?? 0),
-            totalCaffeineMg: Number(data.totalCaffeineMg ?? 0),
-            totalSugarG: Number(data.totalSugarG ?? 0),
-            totalCalorieKcal: Number(data.totalCalorieKcal ?? 0),
-            isWaterOnly: Boolean(data.isWaterOnly),
-            sizeLabel: data.sizeLabel,
-            recipeSnapshot: data.recipeSnapshot ?? null,
-            drinkId: data.drinkId ?? null,
-            drinkIconKey: data.drinkIconKey ?? null,
-            iconKey: data.iconKey ?? null,
-            calendarIconKey: data.calendarIconKey,
-            calendarIconUrl: data.calendarIconUrl ?? null,
-            unit: data.unit,
-            servings: Number(data.servings ?? 0),
-            toppings: data.toppings ?? [],
-          };
-
+          const entry = toEntryRecord({ ...docSnap.data(), id: docSnap.id });
           if (!nextMap[entry.dateKey]) {
             nextMap[entry.dateKey] = [];
           }
@@ -426,13 +425,16 @@ function Calendar() {
         });
 
         setEntriesByDateKey(nextMap);
+        setLoadedMonth(monthId);
+        setFailedMonth("");
       },
       () => {
         setEntriesByDateKey({});
+        setFailedMonth(monthId);
       },
     );
     return () => unsubscribe();
-  }, [user, initializing, monthRange.startKey, monthRange.endKey]);
+  }, [user, initializing, monthRange.startKey, monthRange.endKey, monthId]);
 
   useEffect(() => {
     if (initializing) return;
@@ -539,7 +541,7 @@ function Calendar() {
   }, [user, initializing, monthRange.startKey, monthRange.endKey]);
 
   const selectedEntries = useMemo(
-    () => entriesByDateKey[selectedDateKey] ?? [],
+    () => [...(entriesByDateKey[selectedDateKey] ?? [])].sort((a, b) => (b.time ?? 0) - (a.time ?? 0)),
     [entriesByDateKey, selectedDateKey],
   );
 
@@ -627,6 +629,11 @@ function Calendar() {
 
         return {
           ...entry,
+          details: entryDetails(
+            entry.recipeSnapshot ? entry.recipeSnapshot.brand : matchedRecipe?.brand,
+            entry.sizeLabel ?? (entry.recipeSnapshot ? null : matchedRecipe?.sizeLabel),
+            entry.time,
+          ),
           resolvedDrinkIconKey: resolveDrinkIconKey({
             drinkIconKey: matchedRecipe?.drinkIconKey ?? entry.drinkIconKey,
             name: matchedRecipe?.name ?? entry.drinkName,
@@ -707,10 +714,10 @@ function Calendar() {
     return result;
   }, [entriesByDateKey, recipesById, recipesByName, summariesByDateKey]);
 
-  const openDeleteConfirm = (entry: EntryRecord) => {
+  const openDeleteConfirm = (entry: EntryRecord, details: string, amount: string) => {
     if (deleting) return;
 
-    Alert.alert("기록 삭제", "이 기록을 삭제할까요?", [
+    Alert.alert("이 기록을 삭제할까요?", [entry.drinkName, details, amount].filter(Boolean).join("\n"), [
       { text: "취소", style: "cancel" },
       {
         text: "삭제",
@@ -734,6 +741,8 @@ function Calendar() {
           [entry.dateKey]: nextEntries,
         };
       });
+    } catch {
+      Alert.alert("기록을 삭제하지 못했어요", "잠시 후 다시 시도해 주세요.");
     } finally {
       setDeleting(false);
     }
@@ -754,7 +763,7 @@ function Calendar() {
         <View style={styles.header}>
           <Pressable
             style={styles.iconButton}
-            onPress={() => setCurrentMonth((prev) => addMonths(prev, -1))}
+            onPress={() => setSelectedDate((prev) => addMonths(prev, -1))}
           >
             <Ionicons
               name="chevron-back"
@@ -767,7 +776,7 @@ function Calendar() {
 
           <Pressable
             style={styles.iconButton}
-            onPress={() => setCurrentMonth((prev) => addMonths(prev, 1))}
+            onPress={() => setSelectedDate((prev) => addMonths(prev, 1))}
           >
             <Ionicons
               name="chevron-forward"
@@ -985,83 +994,52 @@ function Calendar() {
           </View>
 
           <View style={styles.entrySection}>
-            <AppText
-              style={{
-                ...TYPOGRAPHY.preset.h3,
-                color: COLORS.semantic.textPrimary,
-              }}
-            >
-              마신 음료
-            </AppText>
-
-            <View style={styles.entryList}>
-              {selectedEntriesWithIcons.length > 0 ? (
-                selectedEntriesWithIcons.map((entry) => {
-                  const amountText =
-                    entry.unit === "cup"
-                      ? `${Math.round(entry.servings ?? 0)}잔`
-                      : `${Math.round(entry.totalMl ?? 0)}mL`;
-
-                  return (
-                    <View key={entry.id} style={styles.entryRow}>
-                      <View style={styles.entryLeft}>
-                        <DrinkIcon
-                          iconKey={entry.resolvedDrinkIconKey}
-                          iconUrl={entry.resolvedIconUrl}
-                          size={28}
-                        />
-                        <View style={styles.entryInfo}>
-                          <AppText style={styles.entryName}>
-                            {drinkLabel(entry.drinkName, entry.recipeSnapshot?.brand, entry.sizeLabel)}
-                          </AppText>
-                          <AppText style={styles.entryMeta}>
-                            {amountText}
-                          </AppText>
-                          {(entry.toppings ?? []).length > 0 && (
-                            <AppText style={styles.entryMeta}>
-                              토핑:{" "}
-                              {(entry.toppings ?? [])
-                                .map(
-                                  (item) => `${item.name} ${item.quantity}회`,
-                                )
-                                .join(", ")}
-                            </AppText>
-                          )}
-                        </View>
-                      </View>
-
-                      <View style={styles.entryActions}>
-                        <Pressable
-                          style={styles.entryActionButton}
-                          onPress={() => handleEditEntry(entry.id)}
-                        >
-                          <Ionicons
-                            name="create-outline"
-                            size={16}
-                            color={COLORS.semantic.textMuted}
-                          />
-                        </Pressable>
-
-                        <Pressable
-                          style={styles.entryActionButton}
-                          onPress={() => openDeleteConfirm(entry)}
-                        >
-                          <Ionicons
-                            name="trash-outline"
-                            size={16}
-                            color={COLORS.semantic.textMuted}
-                          />
-                        </Pressable>
-                      </View>
-                    </View>
-                  );
-                })
-              ) : (
-                <AppText style={styles.footerHint}>
-                  이 날짜에는 기록이 없어요.
-                </AppText>
+            <View style={styles.entryHeader}>
+              <AppText preset="h3">마신 음료</AppText>
+              {selectedEntries.length > 0 && (
+                <AppText preset="caption" color={COLORS.semantic.textSecondary}>왼쪽으로 밀어 삭제</AppText>
               )}
             </View>
+            {failedMonth === monthId || loadedMonth !== monthId ? (
+              <AppText style={styles.footerHint}>
+                {failedMonth === monthId ? "기록을 불러오지 못했어요." : "기록을 불러오는 중이에요…"}
+              </AppText>
+            ) : selectedEntriesWithIcons.length ? (
+              <GestureHandlerRootView style={styles.entryList}>
+                {selectedEntriesWithIcons.map(entry => {
+                  const amount = entry.unit === "cup"
+                    ? cupLabel(entry.servings ?? 0)
+                    : `${Math.round(entry.totalMl ?? 0)}mL`;
+                  return (
+                    <CalendarDrinkRow
+                      key={entry.id}
+                      name={entry.drinkName}
+                      details={entry.details}
+                      amount={amount}
+                      toppings={(entry.toppings ?? []).map(t => `${t.name} ${t.quantity}회`).join(", ")}
+                      iconKey={entry.resolvedDrinkIconKey}
+                      iconUrl={entry.resolvedIconUrl}
+                      openRow={openRow}
+                      disabled={deleting}
+                      onEdit={() => handleEditEntry(entry.id)}
+                      onDelete={() => openDeleteConfirm(entry, entry.details, amount)}
+                    />
+                  );
+                })}
+              </GestureHandlerRootView>
+            ) : (
+              <View style={styles.emptyDay}>
+                <AppText style={styles.footerHint}>이 날짜에는 기록이 없어요.</AppText>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.addEntry}
+                  onPress={() => router.push({ pathname: "/record/create", params: { date: selectedDateKey } })}
+                >
+                  <Ionicons name="add-circle-outline" size={18} color={COLORS.semantic.textPrimary} />
+                  <AppText preset="bodySmall">이날의 음료 기록하기</AppText>
+                </Pressable>
+              </View>
+            )}
           </View>
 
           {hasUnknownNutrition && (
@@ -1371,46 +1349,14 @@ const styles = StyleSheet.create({
   entrySection: {
     marginTop: 2,
   },
-  entryList: {
-    gap: 8,
+  entryHeader: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6,
   },
-  entryRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    paddingVertical: 4,
-  },
-  entryLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    flex: 1,
-    minWidth: 0,
-  },
-  entryActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  entryActionButton: {
-    width: 32,
-    height: 32,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  entryInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  entryName: {
-    ...TYPOGRAPHY.preset.body,
-    color: COLORS.semantic.textPrimary,
-  },
-  entryMeta: {
-    ...TYPOGRAPHY.preset.caption,
-    color: COLORS.semantic.textSecondary,
-    marginTop: 2,
+  entryList: { gap: 1, backgroundColor: COLORS.ui.divider },
+  emptyDay: { alignItems: "center", gap: 10, paddingVertical: 12 },
+  addEntry: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
+    paddingHorizontal: 18, minHeight: 44, borderRadius: 14, backgroundColor: COLORS.base.warmBeige,
   },
 
   oneLineBox: {

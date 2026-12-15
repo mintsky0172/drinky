@@ -1,4 +1,5 @@
-import { doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
+import { guestFavorites, saveGuestFavorites } from "../entries/repositories/guestFavorites";
+import { arrayUnion, doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
 
 import { db } from "@/src/lib/firebase";
 import { DEFAULT_GOALS, ensureUserDoc, type UserGoals } from "@/src/lib/user";
@@ -41,9 +42,10 @@ async function migrateGuestDataToUser(uid: string) {
   const mode = await getSessionMode();
   if (mode !== "guest") return false;
 
-  const [entries, guestGoals] = await Promise.all([
+  const [entries, guestGoals, favorites] = await Promise.all([
     listGuestEntries(),
     getGuestGoals(),
+    guestFavorites(),
   ]);
 
   const monthStart = "0000-01-01";
@@ -61,7 +63,7 @@ async function migrateGuestDataToUser(uid: string) {
   );
   const hasCustomGuestGoals = !isDefaultGoals(guestGoals);
   const hasGuestData =
-    entries.length > 0 || hasMeaningfulSummary || hasCustomGuestGoals;
+    entries.length > 0 || favorites.length > 0 || hasMeaningfulSummary || hasCustomGuestGoals;
 
   if (!hasGuestData) {
     await Promise.all([
@@ -121,6 +123,11 @@ async function migrateGuestDataToUser(uid: string) {
 
   const userRef = doc(db, "users", uid);
   const userSnap = await getDoc(userRef);
+  const savedIds = new Set((userSnap.data()?.favoriteDrinks ?? []).map((d: { id: string }) => d.id));
+  const additions = favorites.filter(drink => !savedIds.has(drink.id));
+  if (additions.length) {
+    batch.set(userRef, { favoriteDrinks: arrayUnion(...additions) }, { merge: true });
+  }
   const existingGoals = userSnap.data()?.goals as
     | Partial<UserGoals>
     | undefined;
@@ -140,6 +147,7 @@ async function migrateGuestDataToUser(uid: string) {
 
   await batch.commit();
   await Promise.all([
+    saveGuestFavorites([]),
     clearGuestEntries(),
     clearGuestDailySummaries(),
     clearGuestGoals(),

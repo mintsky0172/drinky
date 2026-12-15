@@ -1,6 +1,6 @@
 import {
   brandKey, brandLabel, brandOptions, drinkNameKey, recipesForBrand,
-  resolveSizeSelection, sizeDescription, sizeKey, type DrinkChoice,
+  resolveSizeSelection, sizeDescription, type DrinkChoice,
 } from "@/src/lib/recipeBrand";
 import {
   Alert,
@@ -13,7 +13,6 @@ import {
   Image,
   Platform,
   StyleProp,
-  KeyboardAvoidingView,
   BackHandler,
 } from "react-native";
 import type { TextStyle } from "react-native";
@@ -24,11 +23,11 @@ import AppText from "@/src/components/ui/AppText";
 import { COLORS } from "@/src/constants/colors";
 import AppButton from "@/src/components/ui/AppButton";
 import DrinkSearchModal from "@/src/components/record/DrinkSearchModal";
-import DrinkQuickPickModal from "@/src/components/record/DrinkQuickPickModal";
+import { QuickDrinkPicker } from "@/src/components/record/DrinkQuickPickModal";
 import SaveResultModal from "@/src/components/record/SaveResultModal";
 import { TYPOGRAPHY } from "@/src/constants/typography";
-import { useNavigation, usePreventRemove } from "@react-navigation/native";
-import { recordEditKey, saveBlockReason } from "@/src/features/entries/recordForm";
+import { useIsFocused, useNavigation, usePreventRemove } from "@react-navigation/native";
+import { amountInput, convertAmount, recordEditKey, saveBlockReason, stepAmount } from "@/src/features/entries/recordForm";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -39,16 +38,13 @@ import {
   saveEntry,
   getEntryById,
   updateEntry,
-  listEntries,
 } from "@/src/features/entries/entriesApi";
 import { listVisibleToppings } from "@/src/features/toppings/toppingsApi";
 import { calculateToppingNutrition } from "@/src/features/toppings/caculateToppingNutrition";
 import { db } from "@/src/lib/firebase";
 import {
   collection,
-  limit,
   onSnapshot,
-  orderBy,
   query,
   where,
 } from "firebase/firestore";
@@ -58,7 +54,7 @@ import {
   INGREDIENT_ICONS,
   IngredientIconKey,
 } from "@/src/constants/icons";
-import { useAuth } from "@/src/providers/AuthProvider";
+import type { QuickDrink } from "@/src/features/entries/quickDrinks";
 import type { EntryTopping, Topping } from "@/src/types/topping";
 import ToppingSelectModal from "@/src/components/record/ToppingSelectModal";
 import ToppingIcon from "@/src/components/common/ToppingIcon";
@@ -153,8 +149,6 @@ const UNIT_OPTIONS: Option[] = [
   { value: "ml", label: "mL" },
 ];
 
-const SIZE_GUIDE_TOOLTIP_TEXT =
-  "사이즈마다 한 잔의 용량과 영양성분이 달라요. mL로 입력하면 선택한 사이즈를 기준으로 마신 양만큼 계산해요.";
 
 function mapRecipeIconKeyToAppKey(params: {
   drinkIconKey?: string;
@@ -382,12 +376,12 @@ function SelectModal({
 const RecordCreateScreen = () => {
   const router = useRouter();
   const params = useLocalSearchParams<{ date?: string; entryId?: string }>();
-  const { user } = useAuth();
   const scrollRef = useRef<ScrollView>(null);
   const entryId = Array.isArray(params.entryId)
     ? params.entryId[0]
     : params.entryId;
   const isEditMode = Boolean(entryId);
+  const isFocused = useIsFocused();
   const initialSelectedDate = useMemo(
     () => parseDateParam(params.date) ?? new Date(),
     [params.date],
@@ -409,7 +403,6 @@ const RecordCreateScreen = () => {
     const original = recipeItems.find((recipe) => recipe.id === selected.id);
     return original ? { ...selected, brand: original.brand } : selected;
   }, [selected, recipeItems]);
-  const [entryHistory, setEntryHistory] = useState<any[]>([]);
 
   const brands = useMemo(() => brandOptions(recipeItems, drink), [recipeItems, drink]);
   const canChooseBrand = brands.length > (drink ? 1 : 0);
@@ -431,7 +424,6 @@ const RecordCreateScreen = () => {
   const [servings, setServings] = useState<string>("1");
   const [unit, setUnit] = useState<"cup" | "ml">("cup");
   const [unitModal, setUnitModal] = useState(false);
-  const [sizeGuideToolTipOpen, setSizeGuideToolTipOpen] = useState(false);
 
   const [sizeOpen, setSizeOpen] = useState(false);
 
@@ -455,7 +447,7 @@ const RecordCreateScreen = () => {
   const [selectedToppings, setSelectedToppings] = useState<EntryTopping[]>([]);
 
   useEffect(() => {
-    if (Platform.OS !== "android" || isEditMode) return;
+    if (!isFocused || Platform.OS !== "android" || isEditMode) return;
 
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
@@ -502,6 +494,7 @@ const RecordCreateScreen = () => {
   }, [
     datePickerOpen,
     isEditMode,
+    isFocused,
     quickPickOpen,
     router,
     saveDone,
@@ -643,38 +636,6 @@ const RecordCreateScreen = () => {
   }, [editEntry]);
 
   useEffect(() => {
-    if (!user) {
-      let cancelled = false;
-
-      const run = async () => {
-        const entries = await listEntries();
-        if (!cancelled) {
-          setEntryHistory(entries);
-        }
-      };
-
-      void run();
-
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const entriesRef = collection(db, "users", user.uid, "entries");
-    const entriesQ = query(
-      entriesRef,
-      orderBy("consumedAt", "desc"),
-      limit(200),
-    );
-
-    const unsub = onSnapshot(entriesQ, (snap) => {
-      setEntryHistory(snap.docs.map((d) => d.data()));
-    });
-
-    return unsub;
-  }, [user]);
-
-  useEffect(() => {
     const nextDate = parseDateParam(params.date);
     if (!nextDate) return;
     setDate(nextDate);
@@ -714,35 +675,19 @@ const RecordCreateScreen = () => {
     ]);
   });
 
-  const amountHintText = useMemo(() => {
-    if (unit !== "cup") return null;
-    if (!picked) return null;
-    const defaultMl = Math.max(1, Math.round(Number(picked.mlPerServing ?? 0)));
-    if (!defaultMl) return null;
-    return `1잔 = ${defaultMl}mL에요!`;
-  }, [picked, unit]);
-
+  const mlPerCup = picked?.mlPerServing && picked.mlPerServing > 0 ? picked.mlPerServing : 200;
   const handleSelectUnit = (nextUnit: string) => {
-    if (nextUnit === unit || needsSize) return;
-
-    const defaultMl = Math.max(
-      1,
-      Math.round(Number(picked?.mlPerServing ?? 200)),
-    );
-    const rawAmount = Number(servings);
-
-    if (nextUnit === "ml") {
-      const cupAmount =
-        Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 1;
-      setServings(String(Math.max(1, Math.round(cupAmount * defaultMl))));
-      setUnit("ml");
-      return;
+    if (nextUnit === unit || needsSize || (nextUnit !== "cup" && nextUnit !== "ml")) return;
+    const current = Number(servings);
+    if (current > 0) {
+      const converted = convertAmount(current, nextUnit, mlPerCup);
+      if (converted > 9999) {
+        Alert.alert("단위 변경", "변환한 값이 입력 한도인 9,999를 넘어요.");
+        return;
+      }
+      setServings(String(converted));
     }
-
-    const mlAmount =
-      Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : defaultMl;
-    setServings(String(Math.max(1, Math.round(mlAmount / defaultMl))));
-    setUnit("cup");
+    setUnit(nextUnit);
   };
 
   const onPick = (item: Item | DrinkChoice) => {
@@ -753,7 +698,7 @@ const RecordCreateScreen = () => {
       setSelectedToppings([]);
     }
     setBrandOpen(false);
-    setSizeOpen(false);
+    setSizeOpen(!("id" in item) && resolveSizeSelection<Item>(recipeItems, item).sizes.length > 1);
     setSelected(item);
     setSearch(item.name);
     setSearchQuery(item.name);
@@ -768,73 +713,28 @@ const RecordCreateScreen = () => {
     }));
   }, [recipeItems]);
 
-  const { frequentItems, recentItems } = useMemo(() => {
-    const byRecipeId = new Map(recipeItems.map((item) => [item.id, item]));
-    const getResolvedItem = (entry: any): Item | null => {
-      const recipe = byRecipeId.get(entry.drinkId);
-      if (
-        recipe &&
-        (!entry.sizeLabel || sizeKey(recipe.sizeLabel) === sizeKey(entry.sizeLabel)) &&
-        (!entry.recipeSnapshot || brandKey(recipe.brand) === brandKey(entry.recipeSnapshot.brand))
-      ) {
-        return recipe;
-      }
-      return buildFallbackItemFromEntry(entry);
-    };
-
-    const recent: Item[] = [];
-    const seenRecent = new Set<string>();
-    entryHistory.forEach((entry) => {
-      const item = getResolvedItem(entry);
-      if (!item) return;
-      const key = JSON.stringify([item.id, brandKey(item.brand), sizeKey(item.sizeLabel)]);
-      if (seenRecent.has(key)) return;
-      seenRecent.add(key);
-      recent.push(item);
+  const onQuickPick = (drink: QuickDrink) => {
+    const original = recipeItems.find(recipe => recipe.id === drink.drinkId);
+    const stored = buildFallbackItemFromEntry({
+      ...drink, drinkName: drink.name, servings: drink.amount,
     });
-
-    const countMap = new Map<
-      string,
-      { item: Item; count: number; latestMs: number }
-    >();
-    entryHistory.forEach((entry) => {
-      const item = getResolvedItem(entry);
-      if (!item) return;
-      const key = JSON.stringify([item.id, brandKey(item.brand), sizeKey(item.sizeLabel)]);
-      const consumedAtMs =
-        typeof entry?.consumedAt?.toMillis === "function"
-          ? Number(entry.consumedAt.toMillis())
-          : 0;
-
-      const prev = countMap.get(key);
-      if (!prev) {
-        countMap.set(key, { item, count: 1, latestMs: consumedAtMs });
-        return;
-      }
-      prev.count += 1;
-      prev.latestMs = Math.max(prev.latestMs, consumedAtMs);
-    });
-
-    const frequent = Array.from(countMap.values())
-      .sort((a, b) => {
-        if (b.count !== a.count) return b.count - a.count;
-        return b.latestMs - a.latestMs;
-      })
-      .map((v) => v.item);
-
-    return {
-      frequentItems: frequent.slice(0, 8),
-      recentItems: recent.slice(0, 12),
-    };
-  }, [entryHistory, recipeItems]);
+    if (!stored) return;
+    onPick(drink.recipeSnapshot || !original ? stored : original);
+    setUnit(drink.unit);
+    setServings(String(drink.amount));
+    setSelectedToppings(drink.toppings);
+  };
 
   const onSelectBrand = (key: string) => {
     setBrandOpen(false);
-    if (key === currentBrand) return;
-    setSizeOpen(false);
+    if (key === currentBrand) {
+      setSizeOpen(needsSize && sizes.length > 1);
+      return;
+    }
     const { matches } = recipesForBrand(recipeItems, key, drink);
     if (matches.length) {
       const { name, brand } = matches[0];
+      setSizeOpen(matches.length > 1);
       setSelected({ name, brand });
       setSearch(name);
       setSearchQuery(name);
@@ -857,8 +757,10 @@ const RecordCreateScreen = () => {
   };
 
   const amount = Number(servings);
+  const stepLabel = unit === "cup" ? "0.5잔" : "50mL";
+  const canDecrease = amount > (unit === "cup" ? 0.5 : 1);
   const saveHint = editLoading ? "기록을 불러오는 중이에요."
-    : saveBlockReason(!!drink, !!picked, sizes.length, amount);
+    : saveBlockReason(!!drink, !!picked, sizes.length, amount, unit === "cup" ? mlPerCup : 1);
 
   const onSave = async () => {
     if (saving || saveHint || !picked) return;
@@ -887,7 +789,7 @@ const RecordCreateScreen = () => {
         consumedAt,
 
         unit,
-        amount: Number(servings),
+        amount,
 
         memo,
         toppings: selectedToppings,
@@ -914,15 +816,6 @@ const RecordCreateScreen = () => {
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleFocusMemo = () => {
-    setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 120);
-    setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 320);
   };
 
   function handleSelectTopping(item: Topping) {
@@ -966,7 +859,7 @@ const RecordCreateScreen = () => {
   }
 
   const toppingNutrition = calculateToppingNutrition(selectedToppings);
-  const nutrition = picked && Number.isFinite(amount) && amount > 0
+  const nutrition = picked && !saveHint
     ? calculateEntryNutrition(picked, unit, amount, toppingNutrition)
     : null;
 
@@ -987,11 +880,7 @@ const RecordCreateScreen = () => {
             <AppText preset="body">기록을 불러오는 중이에요...</AppText>
           </View>
         ) : null}
-        <KeyboardAvoidingView
-          style={styles.keyboardAvoiding}
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          keyboardVerticalOffset={Platform.OS === "android" ? 72 : 0}
-        >
+        <View style={styles.formBody}>
           {/* Body */}
           <ScrollView
             ref={scrollRef}
@@ -1001,15 +890,32 @@ const RecordCreateScreen = () => {
             keyboardDismissMode="on-drag"
             automaticallyAdjustKeyboardInsets
           >
-            {/* 날짜 */}
-            <Text style={styles.sectionTitle}>날짜</Text>
-            <Pressable
-              style={styles.fieldRow}
-              onPress={() => setDatePickerOpen(true)}
-            >
-              <Text style={styles.fieldText}>{formatDateDot(date)}</Text>
-              <Image source={calendar} style={styles.icon} />
-            </Pressable>
+            <View style={styles.dateTimeRow}>
+              <View style={styles.dateColumn}>
+                <Text style={styles.sectionTitle}>날짜</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`날짜 ${formatDateDot(date)}`}
+                  style={styles.dateTimeField}
+                  onPress={() => setDatePickerOpen(true)}
+                >
+                  <Image source={calendar} style={styles.dateTimeIcon} />
+                  <Text style={styles.fieldText} numberOfLines={1} adjustsFontSizeToFit>{formatDateDot(date)}</Text>
+                </Pressable>
+              </View>
+              <View style={styles.timeColumn}>
+                <Text style={styles.sectionTitle}>마신 시간</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`마신 시간 ${formatTime(consumedAt)}`}
+                  style={styles.dateTimeField}
+                  onPress={() => setTimePickerOpen(true)}
+                >
+                  <Image source={clock} style={styles.dateTimeIcon} />
+                  <Text style={styles.fieldText} numberOfLines={1} adjustsFontSizeToFit>{formatTime(consumedAt)}</Text>
+                </Pressable>
+              </View>
+            </View>
 
             {/* 음료 */}
             <View style={styles.searchBar}>
@@ -1080,65 +986,9 @@ const RecordCreateScreen = () => {
               </ScrollView>
             )}
 
-            {/* 장소(선택) */}
-            <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
-              어디서 마셨나요? (선택)
-            </Text>
-            <PlaceholderTextField
-              value={location}
-              onChangeText={setLocation}
-              placeholder="예) 집, 회사, 카페"
-              style={styles.brandInput}
-              placeholderStyle={styles.brandPlaceholder}
-            />
-
-            {/* 양 & 사이즈 */}
-            <View style={[styles.sectionHeaderRow, { marginTop: 14 }]}>
-              <Text style={[styles.sectionTitle, styles.sectionTitleInline]}>
-                양 & 사이즈
-              </Text>
-              <View style={styles.tooltipAnchor}>
-                <Pressable
-                  hitSlop={8}
-                  onPress={() => setSizeGuideToolTipOpen((prev) => !prev)}
-                >
-                  <Ionicons
-                    name="help-circle-outline"
-                    size={18}
-                    color={COLORS.semantic.textSecondary}
-                  />
-                </Pressable>
-
-                {sizeGuideToolTipOpen ? (
-                  <View style={styles.tooltipBubble}>
-                    <View style={styles.tooltipArrow} />
-
-                    <View style={styles.tooltipBubbleHeader}>
-                      <AppText style={styles.tooltipBubbleTitle}>
-                        음료 사이즈 기준
-                      </AppText>
-
-                      <Pressable
-                        hitSlop={8}
-                        onPress={() => setSizeGuideToolTipOpen(false)}
-                      >
-                        <Ionicons
-                          name="close"
-                          size={16}
-                          color={COLORS.semantic.textPrimary}
-                        />
-                      </Pressable>
-                    </View>
-
-                    <AppText style={styles.tooltipBubbleText}>
-                      {SIZE_GUIDE_TOOLTIP_TEXT}
-                    </AppText>
-                  </View>
-                ) : null}
-              </View>
-            </View>
             {(needsSize || picked?.sizeLabel || sizes.length > 1) && (
-              <View style={{ marginBottom: 10 }}>
+              <View style={{ marginTop: 14 }}>
+                <Text style={styles.sectionTitle}>{needsSize ? "사이즈 (필수)" : "사이즈"}</Text>
                 <Pressable
                   style={styles.fieldRow}
                   accessibilityRole="button"
@@ -1151,8 +1001,8 @@ const RecordCreateScreen = () => {
                   }}
                 >
                   <Text style={styles.fieldTextMuted} numberOfLines={1}>
-                    {picked ? `사이즈 · ${sizeDescription(picked)}` :
-                      sizes.length ? "사이즈 선택 (필수)" : "음료를 다시 선택해 주세요"}
+                    {picked ? sizeDescription(picked) :
+                      sizes.length ? "사이즈를 선택해 주세요" : "음료를 다시 선택해 주세요"}
                   </Text>
                   {sizes.length > 1 && (
                     <Ionicons
@@ -1188,93 +1038,68 @@ const RecordCreateScreen = () => {
                 )}
               </View>
             )}
+            <View style={styles.amountHeading}>
+              <Pressable
+                style={styles.amountHelp}
+                accessibilityRole="button"
+                accessibilityLabel="마신 양 계산 기준"
+                hitSlop={8}
+                onPress={() => Alert.alert("마신 양 계산 기준",
+                  "선택한 사이즈의 용량을 한 잔으로 계산해요. mL로 입력하면 마신 양에 비례해 영양성분을 계산해요.")}
+              >
+                <Text style={[styles.sectionTitle, styles.sectionTitleInline]}>마신 양</Text>
+                <Ionicons name="help-circle-outline" size={18} color={COLORS.semantic.textSecondary} />
+              </Pressable>
+              {picked && <Text style={styles.amountHint}>1잔 = {mlPerCup}mL</Text>}
+            </View>
             <View style={styles.amountRow}>
               <View style={styles.amountBox}>
+                <Pressable
+                  style={styles.stepButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${stepLabel} 줄이기`}
+                  disabled={!canDecrease}
+                  onPress={() => setServings(String(stepAmount(amount, unit, -1)))}
+                >
+                  <Ionicons name="remove" size={20} color={canDecrease ? COLORS.semantic.textPrimary : COLORS.ui.disabledText} />
+                </Pressable>
                 <TextField
+                  accessibilityLabel={unit === "cup" ? "마신 잔 수" : "마신 양(mL)"}
+                  containerStyle={styles.amountField}
                   value={servings}
-                  onChangeText={(t) => {
-                    const digitsOnly = t.replace(/[^0-9]/g, "");
-
-                    if (digitsOnly === "") {
-                      setServings("");
-                      return;
-                    }
-
-                    const n = Math.min(Math.max(Number(digitsOnly), 1), 9999);
-                    setServings(String(n));
+                  selectTextOnFocus
+                  onChangeText={(text) => {
+                    const next = amountInput(text, unit);
+                    if (next !== null) setServings(next);
                   }}
-                  onBlur={() => {
-                    if (servings.trim() === "") setServings("1");
-                  }}
-                  keyboardType="number-pad"
+                  onBlur={() => setServings(current => current ? String(Number(current)) : current)}
+                  keyboardType={unit === "cup" ? "decimal-pad" : "number-pad"}
                   style={styles.amountInput}
                 />
+                <Pressable
+                  style={styles.stepButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${stepLabel} 늘리기`}
+                  disabled={amount >= 9999}
+                  onPress={() => setServings(String(stepAmount(amount, unit, 1)))}
+                >
+                  <Ionicons name="add" size={20} color={amount >= 9999 ? COLORS.ui.disabledText : COLORS.semantic.textPrimary} />
+                </Pressable>
               </View>
-
               <Pressable
                 style={styles.amountSelect}
+                accessibilityRole="button"
+                accessibilityLabel={`단위 선택, ${unit === "cup" ? "잔" : "mL"}`}
                 disabled={needsSize}
                 onPress={() => setUnitModal(true)}
               >
-                <Text style={styles.amountSelectText}>
-                  {unit === "cup" ? "잔" : "mL"}
-                </Text>
-                <Text style={styles.fieldIcon}>▾</Text>
+                <Text style={styles.amountSelectText}>{unit === "cup" ? "잔" : "mL"}</Text>
+                <Ionicons name="chevron-down" size={16} color={COLORS.semantic.textSecondary} />
               </Pressable>
-              {amountHintText && !picked?.sizeLabel && sizes.length <= 1 ? (
-                <Text style={styles.amountHint}>{amountHintText}</Text>
-              ) : null}
             </View>
-            {picked && nutrition && (
-              <View style={styles.nutritionCard} accessibilityLiveRegion="polite">
-                <View style={styles.nutritionHeader}>
-                  <Text style={[styles.sectionTitle, styles.sectionTitleInline]}>
-                    이 음료의 영양성분
-                  </Text>
-                  <Text style={styles.toppingCaption}>
-                    {nutrition.totalMl}mL 기준{selectedToppings.length ? " · 토핑 포함" : ""}
-                  </Text>
-                </View>
-                <View style={styles.nutritionRow}>
-                  {([
-                    ["🔥 열량", nutrition.totalCalorieKcal, "kcal", picked.calorieKcalPerServing],
-                    ["☕️ 카페인", nutrition.totalCaffeineMg, "mg", picked.caffeineMgPerServing],
-                    ["🍭 당류", nutrition.totalSugarG, "g", picked.sugarGPerServing],
-                  ] as const).map(([label, total, suffix, base], index) => (
-                    <View
-                      key={label}
-                      style={[styles.nutritionColumn, index > 0 && styles.nutritionDivider]}
-                    >
-                      <Text style={styles.toppingCaption}>{label}</Text>
-                      <Text style={styles.nutritionValue} numberOfLines={1} adjustsFontSizeToFit>
-                        {base == null && !total ? "정보 없음" : `${total} ${suffix}`}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-                <Text style={styles.toppingCaption}>
-                  실제 영양성분은 브랜드와{"\n"}제조 방법에 따라 달라질 수 있어요.
-                </Text>
-                {(toppingNutrition.hasUnknownNutrition ||
-                  picked.calorieKcalPerServing == null ||
-                  picked.caffeineMgPerServing == null ||
-                  picked.sugarGPerServing == null) && (
-                  <Text style={styles.toppingCaption}>영양 정보가 일부 없어 확인된 값만 합산했어요.</Text>
-                )}
-              </View>
-            )}
-
-            {/* 마신 시간 */}
-            <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
-              마신 시간
+            <Text style={styles.sizeHint}>
+              {unit === "cup" ? "반 잔씩 조절하거나 직접 입력할 수 있어요." : "50mL씩 조절하거나 직접 입력할 수 있어요."}
             </Text>
-            <Pressable
-              style={styles.fieldRow}
-              onPress={() => setTimePickerOpen(true)}
-            >
-              <Text style={styles.fieldText}>{formatTime(consumedAt)}</Text>
-              <Image source={clock} style={styles.icon} />
-            </Pressable>
 
             {/* 토핑 */}
             <View style={styles.toppingHeading}>
@@ -1356,21 +1181,67 @@ const RecordCreateScreen = () => {
               </View>
             )}
 
-            {/* 메모 */}
-            <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
-              메모 (선택)
-            </Text>
-            <PlaceholderTextField
-              value={memo}
-              onChangeText={setMemo}
-              placeholder="이 음료는 어땠나요?"
-              style={styles.memo}
-              placeholderStyle={styles.memoPlaceholder}
-              multiline
-              onFocus={handleFocusMemo}
-            />
+            {picked && nutrition && (
+              <View style={styles.nutritionCard} accessibilityLiveRegion="polite">
+                <View style={styles.nutritionHeader}>
+                  <Text style={[styles.sectionTitle, styles.sectionTitleInline]}>
+                    이 음료의 영양성분
+                  </Text>
+                  <Text style={styles.toppingCaption}>
+                    {nutrition.totalMl}mL 기준{selectedToppings.length ? " · 토핑 포함" : ""}
+                  </Text>
+                </View>
+                <View style={styles.nutritionRow}>
+                  {([
+                    ["🔥 열량", nutrition.totalCalorieKcal, "kcal", picked.calorieKcalPerServing],
+                    ["☕️ 카페인", nutrition.totalCaffeineMg, "mg", picked.caffeineMgPerServing],
+                    ["🍭 당류", nutrition.totalSugarG, "g", picked.sugarGPerServing],
+                  ] as const).map(([label, total, suffix, base], index) => (
+                    <View
+                      key={label}
+                      style={[styles.nutritionColumn, index > 0 && styles.nutritionDivider]}
+                    >
+                      <Text style={styles.toppingCaption}>{label}</Text>
+                      <Text style={styles.nutritionValue} numberOfLines={1} adjustsFontSizeToFit>
+                        {base == null && !total ? "정보 없음" : `${total} ${suffix}`}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+                <Text style={styles.toppingCaption}>
+                  실제 영양성분은 브랜드와{"\n"}제조 방법에 따라 달라질 수 있어요.
+                </Text>
+                {(toppingNutrition.hasUnknownNutrition ||
+                  picked.calorieKcalPerServing == null ||
+                  picked.caffeineMgPerServing == null ||
+                  picked.sugarGPerServing == null) && (
+                  <Text style={styles.toppingCaption}>영양 정보가 일부 없어 확인된 값만 합산했어요.</Text>
+                )}
+              </View>
+            )}
+
+            <View style={styles.optionalSection}>
+              <Text style={styles.sectionTitle}>추가 정보 (선택)</Text>
+              <Text style={styles.label}>어디서 마셨나요?</Text>
+              <PlaceholderTextField
+                value={location}
+                onChangeText={setLocation}
+                placeholder="예) 집, 회사, 카페"
+                style={styles.brandInput}
+                placeholderStyle={styles.brandPlaceholder}
+              />
+              <Text style={[styles.label, { marginTop: 14 }]}>메모</Text>
+              <PlaceholderTextField
+                value={memo}
+                onChangeText={setMemo}
+                placeholder="이 음료는 어땠나요?"
+                style={styles.memo}
+                placeholderStyle={styles.memoPlaceholder}
+                multiline
+              />
+            </View>
           </ScrollView>
-        </KeyboardAvoidingView>
+        </View>
 
         {/* 저장 버튼 */}
         <View style={{ paddingHorizontal: 16, paddingVertical: 22 }}>
@@ -1396,17 +1267,18 @@ const RecordCreateScreen = () => {
           query={searchQuery}
           items={searchItems}
           onChangeQuery={setSearchQuery}
+          onReport={(drinkName) => {
+            setSearchModalOpen(false);
+            const brand = brands.find(option => option.key === searchBrand)?.label ?? "";
+            router.push({ pathname: "/report/new", params: { drinkName, brand } });
+          }}
           onPick={({ name, brand }) => onPick({ name, brand })}
           onClose={() => setSearchModalOpen(false)}
         />
 
-        <DrinkQuickPickModal
-          visible={quickPickOpen}
-          onClose={() => setQuickPickOpen(false)}
-          frequent={frequentItems}
-          recent={recentItems}
-          onPick={onPick}
-        />
+        {quickPickOpen && (
+          <QuickDrinkPicker onClose={() => setQuickPickOpen(false)} onPick={onQuickPick} />
+        )}
 
         <ToppingSelectModal
           visible={toppingModalOpen}
@@ -1535,6 +1407,7 @@ const RecordCreateScreen = () => {
             }}
             onContinue={() => {
               setSaveDone(false);
+              scrollRef.current?.scrollTo({ y: 0, animated: false });
               setBrandOpen(false);
               setSelected(null);
               setSearch("");
@@ -1545,7 +1418,6 @@ const RecordCreateScreen = () => {
               setMemo("");
               setSelectedToppings([]);
               setToppingModalOpen(false);
-              Alert.alert("안내", "계속 기록해 보아요!");
             }}
           />
         ) : null}
@@ -1559,7 +1431,7 @@ export default RecordCreateScreen;
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "transparent" },
   container: { flex: 1, paddingTop: 20, paddingHorizontal: 20 },
-  keyboardAvoiding: {
+  formBody: {
     flex: 1,
   },
   editLoadingOverlay: {
@@ -1629,10 +1501,27 @@ const styles = StyleSheet.create({
     color: COLORS.semantic.textPrimary,
     marginBottom: 12,
   },
-  sectionHeaderRow: {
+  dateTimeRow: { flexDirection: "row", gap: 10 },
+  dateColumn: { flex: 1.4 },
+  timeColumn: { flex: 1 },
+  dateTimeField: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 8,
+    minHeight: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.ui.border,
+    backgroundColor: COLORS.semantic.surface,
+  },
+  dateTimeIcon: { width: 20, height: 20 },
+  optionalSection: {
+    marginTop: 20,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.ui.divider,
   },
   sectionTitleInline: {
     marginBottom: 0,
@@ -1661,7 +1550,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     flexDirection: "row",
   },
-  fieldText: { ...TYPOGRAPHY.preset.body, color: COLORS.semantic.textPrimary },
+  fieldText: { flexShrink: 1, ...TYPOGRAPHY.preset.body, color: COLORS.semantic.textPrimary },
   fieldTextMuted: {
     flexShrink: 1,
     ...TYPOGRAPHY.preset.body,
@@ -1723,25 +1612,28 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  amountRow: {
+  amountHelp: { flexDirection: "row", alignItems: "center", gap: 6 },
+  amountHeading: {
     flexDirection: "row",
-    gap: 10,
     alignItems: "center",
-    flexWrap: "wrap",
+    justifyContent: "space-between",
+    marginTop: 16,
+    marginBottom: 10,
   },
+  amountRow: { flexDirection: "row", gap: 10, alignItems: "center" },
   amountBox: {
-    width: 70,
-    height: 44,
+    flex: 1,
+    flexDirection: "row",
     borderRadius: 14,
     borderWidth: 1,
     borderColor: COLORS.ui.border,
     backgroundColor: COLORS.semantic.surface,
     alignItems: "center",
-    justifyContent: "center",
   },
+  stepButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  amountField: { flex: 1, width: 0 },
   amountInput: {
-    width: "100%",
-    height: "100%",
+    height: 44,
     borderWidth: 0,
     borderRadius: 0,
     backgroundColor: "transparent",
@@ -1754,7 +1646,8 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   amountSelect: {
-    height: 44,
+    height: 46,
+    gap: 10,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: COLORS.ui.border,
@@ -1771,51 +1664,6 @@ const styles = StyleSheet.create({
   amountHint: {
     ...TYPOGRAPHY.preset.caption,
     color: COLORS.semantic.textSecondary,
-  },
-  tooltipAnchor: {
-    position: "relative",
-  },
-  tooltipBubble: {
-    position: "absolute",
-    top: 26,
-    left: -50,
-    width: 260,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.ui.border,
-    backgroundColor: "#FFFFFF",
-    padding: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    elevation: 4,
-    zIndex: 30,
-  },
-  tooltipArrow: {
-    position: "absolute",
-    top: -7,
-    left: 50,
-    width: 12,
-    height: 12,
-    backgroundColor: "#FFFFFF",
-    borderLeftWidth: 1,
-    borderTopWidth: 1,
-    borderColor: COLORS.ui.border,
-    transform: [{ rotate: "45deg" }],
-  },
-  tooltipBubbleHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 6,
-  },
-  tooltipBubbleTitle: {
-    ...TYPOGRAPHY.preset.h3,
-  },
-  tooltipBubbleText: {
-    ...TYPOGRAPHY.preset.body,
-    lineHeight: 20,
   },
   memo: {
     minHeight: 92,

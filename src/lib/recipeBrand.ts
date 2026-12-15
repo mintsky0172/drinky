@@ -72,6 +72,13 @@ export function recipeSizes<T extends BrandRecipe & { id: string }>(
   return sortByVolume(sizes);
 }
 
+function compareBrandChoices(a: string, b: string) {
+  if (a === b) return 0;
+  if (a === "브랜드 없음") return -1;
+  if (b === "브랜드 없음") return 1;
+  return a.localeCompare(b, "ko");
+}
+
 export function brandOptions(recipes: BrandRecipe[], picked: BrandRecipe | null) {
   const options = new Map<string, string>();
   const selectedName = picked ? drinkNameKey(picked.name) : null;
@@ -81,7 +88,7 @@ export function brandOptions(recipes: BrandRecipe[], picked: BrandRecipe | null)
     if (!options.has(key)) options.set(key, brandLabel(recipe.brand) || "공통");
   }
   return Array.from(options, ([key, label]) => ({ key, label })).sort(
-    (a, b) => a.label.localeCompare(b.label, "ko"),
+    (a, b) => compareBrandChoices(a.label, b.label),
   );
 }
 
@@ -132,6 +139,29 @@ export function groupDrinkResults<T extends BrandRecipe & { id: string }>(
   return Array.from(rows.values());
 }
 
+// Build once from the catalog so a size-specific query still shows all available sizes.
+export function searchSizeLabels(items: (BrandRecipe & { id: string })[]) {
+  const groups = new Map<string, typeof items>();
+  for (const item of items) {
+    const key = JSON.stringify([drinkNameKey(item.name), brandKey(item.brand)]);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+
+  const labels = new Map<string, string>();
+  for (const group of groups.values()) {
+    const sizes = sortByVolume(group).map(item =>
+      item.sizeLabel?.trim() || (item.mlPerServing ? `${item.mlPerServing}mL` : ""),
+    );
+    const unique = [...new Set(sizes.filter(Boolean))];
+    const firstTwo = unique.slice(0, 2).join(" · ");
+    const text = unique.length > 2 ? `${firstTwo} 외 ${unique.length - 2}개` : firstTwo;
+    if (text) for (const item of group) labels.set(item.id, text);
+  }
+  return labels;
+}
+
 // Search displays one option per brand. The record form resolves the size separately.
 export function distinctBrandChoices<T extends BrandRecipe>(matches: T[]) {
   const brands = new Map<string, T>();
@@ -139,7 +169,9 @@ export function distinctBrandChoices<T extends BrandRecipe>(matches: T[]) {
     const key = brandKey(recipe.brand);
     if (!brands.has(key)) brands.set(key, recipe);
   }
-  return sortByBrandLabel(Array.from(brands.values()));
+  return Array.from(brands.values()).sort((a, b) =>
+    compareBrandChoices(brandLabel(a.brand) || "공통", brandLabel(b.brand) || "공통"),
+  );
 }
 
 export function sortByBrandLabel<T extends Pick<BrandRecipe, "brand">>(recipes: readonly T[]) {

@@ -1,4 +1,4 @@
-import { brandKey, brandLabel, distinctBrandChoices, groupDrinkResults, matchesDrink, multiBrandNames } from "@/src/lib/recipeBrand";
+import { brandKey, brandLabel, distinctBrandChoices, groupDrinkResults, matchesDrink, multiBrandNames, searchSizeLabels } from "@/src/lib/recipeBrand";
 import {
   Keyboard,
   Modal,
@@ -42,6 +42,7 @@ type Props = {
   onChangeQuery: (text: string) => void;
   onPick: (item: SearchableDrinkItem) => void;
   onClose: () => void;
+  onReport?: (name: string) => void;
 };
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -75,12 +76,14 @@ const DrinkSearchModal = ({
   onChangeQuery,
   onPick,
   onClose,
+  onReport,
 }: Props) => {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [sortMode, setSortMode] = useState<SortMode>("name");
   const [sortSelectOpen, setSortSelectOpen] = useState(false);
 
   const [choiceKey, setChoiceKey] = useState<string | null>(null);
+  const sizeLabels = useMemo(() => searchSizeLabels(items), [items]);
   const multiple = useMemo(() => multiBrandNames(items), [items]);
   const available = useMemo(
     () => brandFilter === null
@@ -178,11 +181,21 @@ const DrinkSearchModal = ({
           {item.name}
         </Text>
         {choices.length > 1 ? (
-          <Ionicons name="chevron-forward" size={16} color={COLORS.semantic.textSecondary} />
+          <View style={styles.brandCount}>
+            <Text style={styles.brandCountText}>브랜드 {choices.length}개</Text>
+            <Ionicons name="chevron-forward" size={15} color={COLORS.semantic.textSecondary} />
+          </View>
         ) : !hideBrand && item.brand?.trim() ? (
-          <Text style={styles.rowBrand} numberOfLines={1}>
-            {brandLabel(item.brand)}
-          </Text>
+          <View style={styles.brandDetails}>
+            <Text style={styles.rowBrand} numberOfLines={1}>
+              {brandLabel(item.brand)}
+            </Text>
+            {sizeLabels.has(item.id) && (
+              <Text style={styles.rowSize} numberOfLines={1} ellipsizeMode="tail">
+                {sizeLabels.get(item.id)}
+              </Text>
+            )}
+          </View>
         ) : null}
       </Pressable>
       {index < filtered.length - 1 ? <View style={styles.sep} /> : null}
@@ -244,6 +257,18 @@ const DrinkSearchModal = ({
                 color={COLORS.semantic.textSecondary}
               />
             }
+            accessibilityLabel="음료명 또는 브랜드 검색"
+            rightIcon={query.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="검색어 지우기"
+                onPress={() => onChangeQuery("")}
+                hitSlop={8}
+                style={styles.clearButton}
+              >
+                <Ionicons name="close-circle" size={20} color={COLORS.semantic.textSecondary} />
+              </Pressable>
+            ) : undefined}
             containerStyle={styles.searchInputContainer}
             style={styles.searchInputText}
           />
@@ -254,6 +279,8 @@ const DrinkSearchModal = ({
         <View style={styles.listSection}>
           <FlashList
             data={filtered}
+            keyboardDismissMode="on-drag"
+            automaticallyAdjustKeyboardInsets
             keyExtractor={(row) => row.key}
             renderItem={renderItem}
             style={styles.list}
@@ -264,6 +291,7 @@ const DrinkSearchModal = ({
               <>
                 <FlashList
                   data={categories}
+                  extraData={selectedCategory}
                   keyExtractor={(item) => item}
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -278,6 +306,8 @@ const DrinkSearchModal = ({
                           styles.categoryChip,
                           selected && styles.categoryChipActive,
                         ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
                         onPress={() => setSelectedCategory(category)}
                       >
                         <Text
@@ -299,6 +329,31 @@ const DrinkSearchModal = ({
             ListEmptyComponent={
               <View style={styles.emptyWrap}>
                 <Text style={styles.emptyText}>검색 결과가 없어요</Text>
+                {selectedCategory !== "all" && (
+                  <Pressable
+                    accessibilityRole="button"
+                    style={styles.resetCategory}
+                    onPress={() => setSelectedCategory("all")}
+                  >
+                    <Text style={styles.brandCountText}>전체 카테고리에서 검색하기</Text>
+                  </Pressable>
+                )}
+                {onReport && (
+                  <>
+                    <Text style={styles.reportHint}>찾는 음료가 없나요?</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      style={styles.reportButton}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        onReport(query.trim());
+                      }}
+                    >
+                      <Ionicons name="add-circle-outline" size={18} color={COLORS.semantic.textPrimary} />
+                      <Text style={styles.reportLabel}>음료 제보하기</Text>
+                    </Pressable>
+                  </>
+                )}
               </View>
             }
           />
@@ -328,6 +383,11 @@ const DrinkSearchModal = ({
                   }}
                 >
                   <Text style={styles.rowText}>{brandLabel(choice.brand) || "공통"}</Text>
+                  {sizeLabels.has(choice.id) && (
+                    <Text style={[styles.rowSize, styles.choiceSize]} numberOfLines={1} ellipsizeMode="tail">
+                      {sizeLabels.get(choice.id)}
+                    </Text>
+                  )}
                 </Pressable>
               ))}
             </ScrollView>
@@ -444,6 +504,7 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.preset.body,
     color: COLORS.semantic.textMuted,
   },
+  clearButton: { height: 44, width: 32, alignItems: "center", justifyContent: "center" },
   searchInputContainer: {
     height: 44,
     borderWidth: 1,
@@ -492,7 +553,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   categoryChipActive: {
-    backgroundColor: COLORS.base.warmBeige,
+    backgroundColor: COLORS.semantic.textPrimary,
     borderColor: COLORS.semantic.textPrimary,
   },
   categoryChipText: {
@@ -500,7 +561,7 @@ const styles = StyleSheet.create({
     color: COLORS.semantic.textSecondary,
   },
   categoryChipTextActive: {
-    color: COLORS.semantic.textPrimary,
+    color: COLORS.base.creamPaper,
   },
   choiceOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -558,17 +619,50 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexShrink: 1,
   },
+  brandCount: { flexDirection: "row", alignItems: "center", gap: 4 },
+  brandCountText: { ...TYPOGRAPHY.preset.caption, color: COLORS.semantic.textSecondary },
+  brandDetails: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    maxWidth: "52%",
+    gap: 6,
+  },
   rowBrand: {
     ...TYPOGRAPHY.preset.caption,
     color: COLORS.semantic.textPrimary,
     opacity: 0.6,
     textAlign: "right",
-    maxWidth: "35%",
+    flexShrink: 1,
   },
+  rowSize: {
+    ...TYPOGRAPHY.preset.caption,
+    fontSize: 11,
+    lineHeight: 15,
+    color: COLORS.semantic.textPrimary,
+    opacity: 0.45,
+    textAlign: "right",
+    flexShrink: 1,
+    minWidth: 44,
+  },
+  choiceSize: { maxWidth: "55%" },
   sep: {
     height: 1,
     backgroundColor: COLORS.ui.border,
   },
+  resetCategory: { minHeight: 44, justifyContent: "center" },
+  reportHint: { ...TYPOGRAPHY.preset.body, color: COLORS.semantic.textPrimary, marginTop: 16 },
+  reportButton: {
+    marginTop: 10,
+    minHeight: 44,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+    backgroundColor: COLORS.base.warmBeige,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  reportLabel: { ...TYPOGRAPHY.preset.body, color: COLORS.semantic.textPrimary },
   emptyWrap: {
     paddingVertical: 24,
     alignItems: "center",

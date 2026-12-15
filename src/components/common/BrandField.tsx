@@ -20,10 +20,14 @@ const BrandField = ({
   value,
   onChangeText,
   options = BRAND_OPTIONS,
+  onFocus,
+  onBlur,
 }: {
   value: string;
   onChangeText: (text: string) => void;
   options?: readonly string[];
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) => {
   return (
     <View>
@@ -33,6 +37,8 @@ const BrandField = ({
 
       <TextField
         value={value}
+        onFocus={onFocus}
+        onBlur={onBlur}
         onChangeText={onChangeText}
         placeholder="브랜드 직접 입력 가능"
         placeholderTextColor={COLORS.semantic.textMuted}

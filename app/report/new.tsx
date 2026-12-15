@@ -10,7 +10,7 @@ import { submitReport } from "@/src/lib/reports/reportsApi";
 import { useAuth } from "@/src/providers/AuthProvider";
 import { ReportType } from "@/src/types/admin";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -35,11 +35,12 @@ const REPORT_TYPES: { key: ReportType; label: string}[] = [
 
 export default function NewReportScreen() {
     const router = useRouter();
+    const params = useLocalSearchParams<{ drinkName?: string; brand?: string }>();
     const { user } = useAuth();
     
     const [type, setType] = useState<ReportType>("new_drink");
-    const [brand, setBrand] = useState('');
-    const [drinkName, setDrinkName] = useState('');
+    const [brand, setBrand] = useState(params.brand ?? '');
+    const [drinkName, setDrinkName] = useState(params.drinkName ?? '');
     const [message, setMessage] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const messageInputRef = useRef<TextInput>(null);

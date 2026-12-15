@@ -3,12 +3,16 @@ import { test } from "node:test";
 import { isExistingRecipe, recipeDocumentId } from "../seed/recipeIdentity";
 import {
   brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
-  multiBrandNames, recipesForBrand, recipeSizes, resolveSizeSelection, sizeDescription, sortByBrandLabel,
+  multiBrandNames, recipesForBrand, recipeSizes, searchSizeLabels, resolveSizeSelection, sizeDescription, sortByBrandLabel,
 } from "../src/lib/recipeBrand";
-import { duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
+import { renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
-import { recordEditKey, saveBlockReason } from "../src/features/entries/recordForm";
-import { hasIncompleteNutrition } from "../src/features/entries/hasIncompleteNutrition";
+import { quickDrink, quickLists, quickDetails, repeatPayload } from "../src/features/entries/quickDrinks";
+import { amountInput, convertAmount, cupLabel, recordEditKey, saveBlockReason, stepAmount } from "../src/features/entries/recordForm";
+import { consumedTime, entryDetails } from "../src/lib/calendar/entryDetails";
+import { addMonths, toDateKey } from "../src/lib/calendar/calendarUtils";
+import { goalPercent, groupDayDrinks } from "../src/features/entries/homeOverview";
+import { hasIncompleteNutrition, missingNutrients } from "../src/features/entries/hasIncompleteNutrition";
 import buildEntryPayload, { calculateEntryNutrition } from "../src/features/entries/buildEntryPayload";
 
 const latte = { name: "카페 라떼", id: "latte", brand: "mega" };
@@ -126,7 +130,7 @@ test("admin rejects duplicate brands, missing selections and invalid nutrition",
   }
   const generic = prepareVariants([valid, { ...second, brand: "공통" }]);
   assert.deepEqual(generic.errors, []);
-  assert.equal(generic.variants[1].brand, "");
+  assert.equal(generic.variants[1].brand, "브랜드 없음");
   assert.equal(generic.variants[1].caffeineMgPerServing, null);
   assert.deepEqual(prepareVariants([{ ...valid, brand: "" }]).errors, []);
 });
@@ -140,7 +144,7 @@ test("editing a generic drink keeps it alongside two new branded recipes", () =>
   ]);
   assert.deepEqual(errors, []);
   assert.deepEqual(variants.map((v) => [v.brand, v.mlPerServing]), [
-    ["", 300], ["메가커피", 500], ["스타벅스", 355],
+    ["브랜드 없음", 300], ["메가커피", 500], ["스타벅스", 355],
   ]);
   assert.equal(variants[0].sugarGPerServing, 4.5);
 });
@@ -150,7 +154,7 @@ test("edits detect saved brand aliases and common recipes", () => {
   assert.equal(original.brand, "메가커피");
   assert.deepEqual(
     duplicateBrands([original, { brand: "" }, { brand: "공차" }], [{ brand: "MEGA" }, { brand: null }]),
-    ["메가커피", "공통"],
+    ["메가커피", "브랜드 없음"],
   );
 });
 
@@ -354,6 +358,19 @@ test("search orders distinct brands by Korean display name regardless of drink s
   }
 });
 
+test("search and record pin 브랜드 없음 once while admin keeps Korean order", () => {
+  const rows = ["mega", "브랜드 없음", "공차", "브랜드 없음", "starbucks"]
+    .map((brand, i) => ({ name: "라떼", brand, sizeLabel: String(i) }));
+  const expected = ["브랜드 없음", "공차", "메가커피", "스타벅스"];
+  for (const items of [rows, [...rows].reverse()]) {
+    assert.deepEqual(distinctBrandChoices(items).map(r => brandLabel(r.brand)), expected);
+    for (const picked of [null, rows[0]]) {
+      assert.deepEqual(brandOptions(items, picked).map(r => r.label), expected);
+    }
+  }
+  assert.equal(sortByBrandLabel(rows)[0].brand, "공차");
+});
+
 test("expanded admin rows sort by Korean brand label without dropping sizes or reordering drinks", () => {
   const groups = groupDrinkResults([
     { id: "c", name: "라떼", brand: "compose" },
@@ -377,15 +394,41 @@ test("editor sorts all brands while keeping the opened recipe and new size linke
   const drafts = saved.map(existingVariant);
   drafts[1].sugarGPerServing = "7";
   drafts.push({ ...newVariant(3, "mega"), sizeLabel: "L", sizeSourceId: 1, mlPerServing: "650" });
-  const sorted = sortEditDrafts(drafts);
-  assert.deepEqual(sorted.map((row) => row.id), [2, 1, 3, 0]);
+  const sorted = sortEditDrafts(drafts, saved.length);
+  assert.deepEqual(sorted.map((row) => row.id), [1, 3, 2, 0]);
   const result = prepareVariants(sorted, saved);
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.variants.map((row) => row.brand), ["컴포즈커피", "메가커피"]);
   assert.deepEqual(result.sources, [undefined, 1]);
   assert.deepEqual(result.edits, [{ id: "other", changes: { sugarGPerServing: 7 } }]);
   sorted[0].mlPerServing = "-1";
-  assert.match(prepareVariants(sorted, saved).errors[0], /^1번 공통/);
+  assert.match(prepareVariants(sorted, saved).errors[0], /^1번 메가커피/);
+});
+
+test("new brands keep insertion order through blur, size edits and validation until saved", () => {
+  const first = { ...newVariant(0, "스타벅스"), mlPerServing: "350" };
+  const second = { ...newVariant(1), mlPerServing: "500" };
+  const ids = (rows: { id: number }[]) => rows.map(row => row.id);
+  for (const brand of ["", "ㄱ", "공", "공차"]) {
+    const rows = [first, { ...second, brand },
+      { ...newVariant(2, brand), sizeSourceId: 1, sizeLabel: "S", mlPerServing: "300" },
+      newVariant(3, "가나다")];
+    for (const savedCount of [0, 1]) {
+      const displayed = sortEditDrafts(rows, savedCount);
+      assert.deepEqual(ids(displayed), [0, 2, 1, 3]);
+      assert.equal(displayed[2].brand, brand);
+      assert.ok(prepareVariants(displayed).errors.length);
+      assert.deepEqual(ids(sortEditDrafts(rows, savedCount)), [0, 2, 1, 3]);
+    }
+    if (brand === "공차") {
+      rows[3].mlPerServing = "400";
+      const result = prepareVariants(sortEditDrafts(rows, 0));
+      assert.deepEqual(result.errors, []);
+      const reloaded = result.variants.map(existingVariant);
+      assert.deepEqual(sortEditDrafts(reloaded, reloaded.length).map(row => row.brand),
+        ["가나다", "공차", "공차", "스타벅스"]);
+    }
+  }
 });
 
 test("editor orders sizes numerically within each brand and moves rows only after editing", () => {
@@ -397,11 +440,11 @@ test("editor orders sizes numerically within each brand and moves rows only afte
     { ...newVariant(4, "mega"), mlPerServing: "355" },
   ];
   const ids = (rows: typeof drafts) => rows.map((row) => row.id);
-  assert.deepEqual(ids(sortEditDrafts(drafts)), [4, 3, 0, 2, 1]);
+  assert.deepEqual(ids(sortEditDrafts(drafts, drafts.length)), [4, 3, 0, 2, 1]);
   const focused = drafts[0];
   drafts[0] = { ...focused, mlPerServing: "250" };
-  assert.deepEqual(ids(sortEditDrafts(drafts, focused)), [4, 3, 0, 2, 1]);
-  assert.deepEqual(ids(sortEditDrafts(drafts)), [0, 4, 3, 2, 1]);
+  assert.deepEqual(ids(sortEditDrafts(drafts, drafts.length, focused)), [4, 3, 0, 2, 1]);
+  assert.deepEqual(ids(sortEditDrafts(drafts, drafts.length)), [0, 4, 3, 2, 1]);
 });
 
 test("expanded menu groups keep brand order and sort sizes by volume with missing values last", () => {
@@ -488,4 +531,244 @@ test("edit confirmation tracks form changes and clears when restored", () => {
   }
   const modified = { ...draft, memo: "메모" };
   assert.equal(recordEditKey({ ...modified, memo: "", recipe: { ...draft.recipe } }), saved);
+});
+
+test("search lists sizes per drink and brand in volume order without duplicate labels", () => {
+  const labels = searchSizeLabels([
+    { ...latte, id: "l", sizeLabel: "L", mlPerServing: 500 },
+    { ...latte, id: "s", name: "카페라떼", brand: "메가커피", sizeLabel: "S", mlPerServing: 300 },
+    { ...latte, id: "s2", sizeLabel: "S", mlPerServing: 300 },
+    { ...other, id: "plain", mlPerServing: 355 },
+    { ...latte, id: "unknown", name: "차" },
+  ]);
+  assert.equal(labels.get("l"), "S · L");
+  assert.equal(labels.get("s"), "S · L");
+  assert.equal(labels.get("plain"), "355mL");
+  assert.equal(labels.has("unknown"), false);
+});
+
+test("record amount input and stepper support fractional cups and whole millilitres", () => {
+  assert.equal(amountInput(".5", "cup"), "0.5");
+  assert.equal(amountInput("0,5", "cup"), "0.5");
+  assert.equal(amountInput("1.", "cup"), "1.");
+  assert.equal(amountInput("1.2.3", "cup"), null);
+  assert.equal(amountInput("1.5", "ml"), null);
+  assert.equal(amountInput("10000", "ml"), null);
+  assert.equal(stepAmount(1, "cup", -1), 0.5);
+  assert.equal(stepAmount(0.5, "cup", -1), 0.5);
+  assert.equal(stepAmount(1, "cup", 1), 1.5);
+  assert.equal(stepAmount(300, "ml", -1), 250);
+  assert.equal(stepAmount(9990, "ml", 1), 9999);
+  assert.match(saveBlockReason(true, true, 1, 0.0001, 355)!, /1mL/);
+  assert.equal(saveBlockReason(true, true, 1, 0.5, 355), null);
+});
+
+test("half cup survives unit switches, history display and nutrition with a full topping", () => {
+  assert.equal(convertAmount(0.5, "ml", 355), 178);
+  assert.equal(convertAmount(178, "cup", 355), 0.5);
+  assert.equal(convertAmount(convertAmount(120, "cup", 355), "ml", 355), 120);
+  const entry = buildEntryPayload({
+    date: new Date(), consumedAt: new Date(), drinkName: latte.name,
+    amount: 0.5, unit: "cup", mlPerServing: 355,
+    caffeineMgPerServing: 100, sugarGPerServing: 10, calorieKcalPerServing: 160,
+    toppings: [{
+      toppingId: "shot", name: "샷", brand: null, quantity: 1, servingLabel: "1회",
+      calories: 5, caffeine: 30, sugar: 0, nutritionType: "official", iconKey: null, iconUrl: null,
+    }],
+  });
+  assert.equal(entry.totalMl, 178);
+  assert.equal(entry.totalCaffeineMg, 80);
+  assert.equal(entry.totalSugarG, 5);
+  assert.equal(entry.totalCalorieKcal, 85);
+  assert.equal(cupLabel(entry.servings), "0.5잔");
+  assert.equal(cupLabel(1 + entry.servings), "1.5잔");
+  assert.equal(cupLabel(0.1 + 0.2), "0.3잔");
+});
+
+test("search abbreviates long size lists after sorting and deduplication", () => {
+  const rows = ["Venti", "Grande", "Tall", "Grande", "Trenta"].map((sizeLabel, index) => ({
+    ...latte, id: String(index), sizeLabel, mlPerServing: [591, 473, 355, 473, 887][index],
+  }));
+  const labels = searchSizeLabels(rows);
+  assert.equal(labels.get("0"), "Tall · Grande 외 2개");
+  assert.equal(labels.get("4"), labels.get("0"));
+  assert.equal(distinctBrandChoices(rows).length, 1);
+  assert.equal(distinctBrandChoices([...rows, other]).length, 2);
+});
+
+test("quick recording restores exact servings and toppings without copying personal details", () => {
+  const date = new Date(2026, 5, 5, 8);
+  const entry = buildEntryPayload({
+    date, consumedAt: date, drinkId: "coffee", drinkName: "라떼", recipeBrand: "mega",
+    unit: "cup", amount: 0.5, mlPerServing: 355, caffeineMgPerServing: 80,
+    calorieKcalPerServing: 150, sugarGPerServing: null, sizeLabel: "Tall",
+    memo: "private", brandLabel: "회사", toppings: [{
+      toppingId: "shot", name: "샷", brand: null, quantity: 2, servingLabel: "1회",
+      calories: 5, caffeine: 30, sugar: 0, nutritionType: "official", iconKey: null, iconUrl: null,
+    }],
+  });
+  const drink = quickDrink(entry)!;
+  assert.equal(quickDetails(drink), "0.5잔 · 샷 2회");
+  assert.ok(!("memo" in drink) && !("brandLabel" in drink) && !("dateKey" in drink));
+  const repeated = repeatPayload(JSON.parse(JSON.stringify(drink)),
+    new Date(2026, 6, 7), new Date(2026, 6, 8, 13, 45));
+  assert.equal(repeated.dateKey, "2026-07-07");
+  assert.equal(repeated.consumedAt.toDate().getHours(), 13);
+  assert.equal(repeated.consumedAt.toDate().getMinutes(), 45);
+  assert.equal(repeated.memo, null);
+  assert.equal(repeated.brandLabel, null);
+  assert.equal(repeated.servings, 0.5);
+  assert.equal(repeated.sizeLabel, "Tall");
+  assert.deepEqual(repeated.toppings, entry.toppings);
+  assert.deepEqual(repeated.recipeSnapshot, entry.recipeSnapshot);
+  assert.equal(repeated.totalCaffeineMg, 100);
+  assert.equal(repeated.totalCalorieKcal, 85);
+  const legacy = quickDrink({ ...entry, recipeSnapshot: null })!;
+  assert.equal(repeatPayload(legacy, date).totalCaffeineMg, 100);
+
+  const plain = { ...entry, toppings: [] };
+  const lists = quickLists([plain, entry, { ...entry, sizeLabel: "Grande" },
+    { ...entry, servings: 2 }, { ...entry, recipeSnapshot: { ...entry.recipeSnapshot!, brand: "other" } },
+    { ...entry, toppings: [{ ...entry.toppings![0], quantity: 1 }] }, entry]);
+  assert.equal(lists.recent.length, 6);
+  assert.equal(lists.recent[0].toppings.length, 0);
+  assert.equal(lists.frequent[0].id, drink.id);
+});
+
+test("quick recording preserves millilitres and favorites survive a guest storage round trip", () => {
+  const entry = buildEntryPayload({
+    date: new Date(), consumedAt: new Date(), drinkName: "차", unit: "ml",
+    amount: 125, mlPerServing: 500, sugarGPerServing: 20,
+  });
+  const favorite = quickDrink(entry)!;
+  const repeated = repeatPayload(JSON.parse(JSON.stringify(favorite)), new Date());
+  assert.equal(repeated.unit, "ml");
+  assert.equal(repeated.totalMl, 125);
+  assert.equal(repeated.totalSugarG, 5);
+  assert.equal(quickDrink(repeated)?.id, favorite.id);
+  assert.equal(quickLists([]).recent.length, 0);
+});
+
+test("home keeps every edit target, newest first, within a drink total", () => {
+  const old = new Date(2026, 11, 15, 8, 30);
+  const base = buildEntryPayload({
+    date: old, consumedAt: old, drinkName: "라떼", recipeBrand: "mega", sizeLabel: "M",
+    unit: "cup", amount: 0.5, mlPerServing: 300,
+  });
+  const entries = [
+    { ...base, id: "morning" },
+    { ...base, id: "afternoon", servings: 1, consumedAt: new Date(2026, 11, 15, 14, 5).toISOString() },
+    { ...base, id: "large", sizeLabel: "L" },
+    { ...base, id: "different", recipeSnapshot: { ...base.recipeSnapshot!, brand: "공차" } },
+  ];
+  const groups = groupDayDrinks(entries);
+  assert.equal(groups.length, 3);
+  assert.equal(groups[0].servingsText, "1.5잔");
+  assert.deepEqual(groups[0].records, [
+    { id: "afternoon", time: "14:05", detail: "1잔" },
+    { id: "morning", time: "08:30", detail: "0.5잔" },
+  ]);
+  assert.deepEqual(groupDayDrinks([]), []);
+});
+
+test("goal percent shows overages and handles missing or zero goals", () => {
+  assert.equal(goalPercent(355, 2000), 18);
+  assert.equal(goalPercent(0, 50), 0);
+  assert.equal(goalPercent(60, 50), 120);
+  assert.equal(goalPercent(100, 0), null);
+  assert.equal(goalPercent(0, NaN), null);
+});
+
+test("home reports only the missing nutrients, including toppings and explicit zeros", () => {
+  const entry = buildEntryPayload({
+    date: new Date(), consumedAt: new Date(), drinkName: "차", amount: 1, unit: "cup",
+    caffeineMgPerServing: 0, calorieKcalPerServing: 0, sugarGPerServing: null,
+    toppings: [{
+      toppingId: "extra", name: "추가", brand: null, quantity: 1, servingLabel: "1회",
+      calories: null, caffeine: 0, sugar: 5, nutritionType: "official", iconKey: null, iconUrl: null,
+    }],
+  });
+  assert.deepEqual(missingNutrients([entry]), { caffeine: false, sugar: true, calorie: true });
+  assert.deepEqual(missingNutrients([]), { caffeine: false, sugar: false, calorie: false });
+});
+
+test("calendar rows display the same local drink time for account and guest records", () => {
+  const morning = new Date(2026, 11, 15, 9, 3);
+  const guest = consumedTime(morning.toISOString());
+  const cloud = consumedTime({ toDate: () => morning });
+  assert.equal(guest, cloud);
+  assert.equal(entryDetails("starbucks", "Tall", guest), "스타벅스 · Tall · 오전 9:03");
+  assert.equal(entryDetails(null, null, consumedTime(new Date(2026, 11, 15, 0, 5))), "오전 12:05");
+  assert.equal(entryDetails("브랜드 없음", null, consumedTime(new Date(2026, 11, 15, 12, 30))), "브랜드 없음 · 오후 12:30");
+  assert.equal(entryDetails("mega", null, consumedTime("invalid")), "메가커피");
+  assert.equal(entryDetails(undefined, undefined, consumedTime(undefined)), "");
+});
+
+test("calendar record creation uses a local date across month and year boundaries", () => {
+  const last = new Date(2026, 11, 31, 23, 55);
+  assert.equal(toDateKey(last), "2026-12-31");
+  assert.equal(toDateKey(addMonths(last, 1)), "2027-01-01");
+  assert.equal(toDateKey(addMonths(last, -1)), "2026-11-01");
+});
+
+test("admin normalizes unbranded records and detects legacy duplicates", () => {
+  for (const brand of [null, " ", "공통", "브랜드 없음"]) {
+    const draft = existingVariant({ brand, mlPerServing: 300 });
+    assert.equal(draft.brand, "브랜드 없음");
+    assert.deepEqual(duplicateBrands([draft], [{ brand }]), ["브랜드 없음"]);
+  }
+  assert.equal(prepareVariants([newVariant(0)]).variants[0].brand, "브랜드 없음");
+});
+
+test("copying a size keeps zeroes, blanks and the original source but clears the size name", () => {
+  const source = { ...newVariant(3, "mega"), sizeSourceId: 1, sizeLabel: "S",
+    mlPerServing: "250", caffeineMgPerServing: "0", sugarGPerServing: "2.5" };
+  const copy = newSize(4, source, true);
+  assert.deepEqual(copy, { ...source, id: 4, sizeLabel: "" });
+  copy.mlPerServing = "400";
+  assert.equal(source.mlPerServing, "250");
+  assert.equal(newSize(5, source, false).sugarGPerServing, "");
+  assert.deepEqual(missingNutrition(copy), ["칼로리"]);
+});
+
+test("nutrition filter treats zero nutrients as complete and requires positive volume", () => {
+  const water = { mlPerServing: 500, caffeineMgPerServing: 0, sugarGPerServing: 0, calorieKcalPerServing: 0 };
+  assert.deepEqual(missingNutrition(water), []);
+  assert.deepEqual(missingNutrition({ ...water, mlPerServing: 0, sugarGPerServing: null,
+    caffeineMgPerServing: " " }), ["용량", "카페인", "당류"]);
+});
+
+test("renaming a sibling brand updates every size and keeps their IDs and nutrition", () => {
+  const saved = [
+    { id: "primary", brand: "mega", mlPerServing: 300 },
+    { id: "small", brand: "공차", sizeLabel: "S", mlPerServing: 300 },
+    { id: "large", brand: "gongcha", sizeLabel: "L", mlPerServing: 500 },
+  ];
+  const rows = saved.map(existingVariant);
+  const next = renameBrand(rows, rows.slice(1), "이디야");
+  const result = prepareVariants(sortEditDrafts(next, saved.length), saved);
+  assert.deepEqual(result.edits, [
+    { id: "small", changes: { brand: "이디야" } },
+    { id: "large", changes: { brand: "이디야" } },
+  ]);
+  assert.deepEqual(result.removedIds, []);
+  assert.equal(rows[1].brand, "공차");
+  assert.equal(result.variants[0].brand, "메가커피");
+});
+
+test("removing the opened brand leaves sibling updates and new sizes independent", () => {
+  const saved = [
+    { id: "a", brand: "mega", sizeLabel: "S", mlPerServing: 300 },
+    { id: "b", brand: "mega", sizeLabel: "M", mlPerServing: 400 },
+    { id: "c", brand: "공차", mlPerServing: 350 },
+  ];
+  const remaining = existingVariant(saved[2], 2);
+  remaining.sugarGPerServing = "5";
+  const result = prepareVariants([remaining], saved);
+  assert.deepEqual(result.removedIds, ["a", "b"]);
+  assert.deepEqual(result.variants, []);
+  assert.deepEqual(result.edits, [{ id: "c", changes: { sugarGPerServing: 5 } }]);
+  const withSize = prepareVariants([remaining, { ...newSize(3, remaining, true), sizeLabel: "L" }], saved);
+  assert.deepEqual(withSize.sources, [2]);
+  assert.equal(withSize.variants[0].brand, "공차");
 });

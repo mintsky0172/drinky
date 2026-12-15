@@ -1,12 +1,25 @@
 import type { EntryDoc } from "../../types/drinky";
-import { hasUnknownToppingNutritiion } from "../toppings/hasUnknownToppingNutrition";
 
-export function hasIncompleteNutrition(entries: Pick<EntryDoc, "recipeSnapshot" | "toppings">[]) {
-  return hasUnknownToppingNutritiion(entries) || entries.some(({ recipeSnapshot: recipe }) =>
-    recipe != null && (
-      recipe.calorieKcalPerServing == null ||
-      recipe.caffeineMgPerServing == null ||
-      recipe.sugarGPerServing == null
-    ),
-  );
+type NutritionEntry = Pick<EntryDoc, "recipeSnapshot" | "toppings">;
+
+export function missingNutrients(entries: NutritionEntry[]) {
+  const missing = { caffeine: false, sugar: false, calorie: false };
+  for (const { recipeSnapshot, toppings } of entries) {
+    // Older records without a snapshot only retain the totals.
+    if (recipeSnapshot) {
+      missing.caffeine ||= recipeSnapshot.caffeineMgPerServing == null;
+      missing.sugar ||= recipeSnapshot.sugarGPerServing == null;
+      missing.calorie ||= recipeSnapshot.calorieKcalPerServing == null;
+    }
+    for (const topping of toppings ?? []) {
+      missing.caffeine ||= topping.caffeine == null;
+      missing.sugar ||= topping.sugar == null;
+      missing.calorie ||= topping.calories == null;
+    }
+  }
+  return missing;
+}
+
+export function hasIncompleteNutrition(entries: NutritionEntry[]) {
+  return Object.values(missingNutrients(entries)).some(Boolean);
 }

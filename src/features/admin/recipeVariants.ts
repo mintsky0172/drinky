@@ -7,10 +7,25 @@ export const nutritionFields = [
   ["calorieKcalPerServing", "칼로리(kcal)"],
 ] as const;
 
+export const NO_BRAND = "브랜드 없음";
+
+export function adminBrand(value?: string | null) {
+  const label = brandLabel(value);
+  return !label || label === "공통" ? NO_BRAND : label;
+}
+
+export function missingNutrition(row: Partial<Record<NutritionField, number | string | null>>) {
+  return nutritionFields.filter(([field]) => {
+    const value = row[field];
+    return value == null || !String(value).trim() || !Number.isFinite(Number(value))
+      || Number(value) < 0 || (field === "mlPerServing" && Number(value) === 0);
+  }).map(([field, label]) => field === "mlPerServing" ? "용량" : label.split("(")[0]);
+}
+
 export function newVariant(id: number, brand = "") {
   return {
     id,
-    brand: brandLabel(brand),
+    brand: brand.trim() ? adminBrand(brand) : "",
     sizeLabel: "",
     mlPerServing: "",
     caffeineMgPerServing: "",
@@ -21,35 +36,57 @@ export function newVariant(id: number, brand = "") {
 
 export type VariantDraft = ReturnType<typeof newVariant> & { sizeSourceId?: number };
 
+export function newSize(id: number, source: VariantDraft, copyNutrition: boolean): VariantDraft {
+  const row = newVariant(id, adminBrand(source.brand));
+  if (copyNutrition) {
+    for (const [field] of nutritionFields) row[field] = source[field];
+  }
+  return { ...row, sizeSourceId: source.sizeSourceId ?? source.id };
+}
+
 export function sortByBrandAndVolume<T extends {
   brand?: string | null;
   mlPerServing?: number | string | null;
 }>(
   rows: readonly T[],
-  getVolume = (row: T) => row.mlPerServing,
 ) {
   // Stable brand sorting preserves the volume order within each brand.
-  return sortByBrandLabel(sortByVolume(rows, getVolume));
+  return sortByBrandLabel(sortByVolume(rows));
 }
 
 export function sortEditDrafts(
   drafts: VariantDraft[],
+  originalCount: number,
   editing?: Pick<VariantDraft, "id" | "mlPerServing"> | null,
 ) {
-  return [
-    ...sortByBrandAndVolume(
-      drafts.filter((row) => row.brand.trim()),
-      // Keep the focused row in place until the user finishes typing.
-      (row) => editing?.id === row.id ? editing.mlPerServing : row.mlPerServing,
-    ),
-    ...drafts.filter((row) => !row.brand.trim()),
-  ];
+  // Existing IDs index originals. New brands keep their insertion order until reload.
+  const saved: VariantDraft[] = [];
+  const added = new Map<number, VariantDraft[]>();
+  for (const row of drafts) {
+    const root = row.sizeSourceId ?? row.id;
+    if (root < originalCount) {
+      saved.push(row);
+    } else {
+      const group = added.get(root);
+      if (group) group.push(row);
+      else added.set(root, [row]);
+    }
+  }
+  const byVolume = (rows: VariantDraft[]) => sortByVolume(rows, row =>
+    editing?.id === row.id ? editing.mlPerServing : row.mlPerServing);
+  return [...sortByBrandLabel(byVolume(saved)), ...Array.from(added.values()).flatMap(byVolume)];
 }
 
 type VariantIdentity = { brand?: string | null; sizeLabel?: string | null };
 
 export function variantKey(recipe: VariantIdentity) {
-  return JSON.stringify([brandKey(recipe.brand), sizeKey(recipe.sizeLabel)]);
+  return JSON.stringify([brandKey(adminBrand(recipe.brand)), sizeKey(recipe.sizeLabel)]);
+}
+
+export function renameBrand(rows: VariantDraft[], group: VariantDraft[], name: string) {
+  const ids = new Set(group.map(row => row.id));
+  const brand = adminBrand(name);
+  return rows.map(row => ids.has(row.id) ? { ...row, brand } : row);
 }
 
 export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[] = []) {
@@ -61,13 +98,13 @@ export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[
   const variants = drafts.map((draft, index) => {
     const saved = originals[draft.id];
     const raw = draft.brand.trim();
-    const brand = raw === "공통" ? "" : brandLabel(raw);
+    const brand = adminBrand(raw);
     const sizeLabel = draft.sizeLabel.trim();
     const key = variantKey({ brand, sizeLabel });
     const unchanged = !!saved && variantKey(saved) === key;
-    const prefix = `${index + 1}번 ${brand || "공통"}`;
+    const prefix = `${index + 1}번 ${brand}`;
     if (!raw && drafts.length > 1) {
-      errors.push(`${index + 1}번 브랜드를 입력하거나 공통을 선택해 주세요.`);
+      errors.push(`${index + 1}번 브랜드를 입력하거나 ‘브랜드 없음’을 선택해 주세요.`);
     } else if (seen.has(key) && !(unchanged && seen.get(key))) {
       errors.push(`${prefix} 사이즈가 중복됐어요. 같은 브랜드는 사이즈명을 다르게 입력해 주세요.`);
     }
@@ -83,6 +120,7 @@ export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[
       calorieKcalPerServing: nutrient(draft.calorieKcalPerServing),
     };
     const changes: NutritionEdit["changes"] = {};
+    if (saved && adminBrand(saved.brand) !== brand) changes.brand = brand;
     if (saved && (saved.sizeLabel?.trim() ?? "") !== sizeLabel) {
       changes.sizeLabel = sizeLabel || null;
     }
@@ -115,6 +153,7 @@ export function prepareVariants(drafts: VariantDraft[], originals: SavedVariant[
   const primary = drafts.findIndex((row) => row.id === 0);
   if (originals.length && primary >= 0) order.unshift(primary);
   return {
+    removedIds: originals.filter((_, id) => !drafts.some(row => row.id === id)).map(row => row.id),
     variants: order.map((index) => variants[index]),
     sources: order.map((index) => drafts[index].sizeSourceId),
     edits, errors, warnings,
@@ -129,7 +168,7 @@ export function existingVariant(recipe: {
   sugarGPerServing?: number | null;
   calorieKcalPerServing?: number | null;
 }, id = 0): VariantDraft {
-  const draft = newVariant(id, brandLabel(recipe.brand) || "공통");
+  const draft = newVariant(id, adminBrand(recipe.brand));
   draft.sizeLabel = recipe.sizeLabel ?? "";
   for (const [field] of nutritionFields) {
     draft[field] = String(recipe[field] ?? "");
@@ -144,7 +183,7 @@ export function duplicateBrands(
   const taken = new Set(existing.map(variantKey));
   return additions
     .filter((recipe) => taken.has(variantKey(recipe)))
-    .map((recipe) => [brandLabel(recipe.brand) || "공통", recipe.sizeLabel].filter(Boolean).join(" "));
+    .map((recipe) => [adminBrand(recipe.brand), recipe.sizeLabel].filter(Boolean).join(" "));
 }
 
 type NutritionField = (typeof nutritionFields)[number][0];
@@ -156,6 +195,6 @@ type SavedVariant = Partial<Record<NutritionField, number | null>> & {
 
 export type NutritionEdit = {
   id: string;
-  changes: Partial<Record<NutritionField, number | null>> & { sizeLabel?: string | null };
+  changes: Partial<Record<NutritionField, number | null>> & { sizeLabel?: string | null; brand?: string };
   recalculate?: { mlPerServing: number; calorieKcalPerServing: number };
 };

@@ -7,6 +7,7 @@ import { TYPOGRAPHY } from "@/src/constants/typography";
 type Props = {
   icon: React.ReactNode;
   oneLine: string;
+  saveStatus: "idle" | "saving" | "saved" | "failed";
   onPressIcon: () => void;
   onChangeOneLine: (text: string) => void;
   onSubmitOneLine?: () => void;
@@ -15,13 +16,25 @@ type Props = {
 const TodayMemoCard = ({
   icon,
   oneLine,
+  saveStatus,
   onPressIcon,
   onChangeOneLine,
   onSubmitOneLine,
 }: Props) => {
   return (
     <>
-      <Text style={styles.label}>오늘의 한 줄</Text>
+      <View style={styles.heading}>
+        <Text style={styles.label}>오늘의 한 줄</Text>
+        {saveStatus === "failed" ? (
+          <Pressable accessibilityRole="button" hitSlop={10} onPress={onSubmitOneLine}>
+            <Text style={styles.saveStatus}>저장 실패 · 다시 시도</Text>
+          </Pressable>
+        ) : saveStatus !== "idle" && (
+          <Text accessibilityLiveRegion="polite" style={styles.saveStatus}>
+            {saveStatus === "saving" ? "저장 중…" : "저장됨 ✓"}
+          </Text>
+        )}
+      </View>
       <View style={styles.card}>
         <View style={styles.container}>
           <Pressable onPress={onPressIcon} style={styles.iconWrap} hitSlop={10}>
@@ -45,6 +58,7 @@ const TodayMemoCard = ({
                 maxLength={100}
                 returnKeyType="done"
                 onSubmitEditing={onSubmitOneLine}
+                onBlur={onSubmitOneLine}
               />
             </View>
           </View>
@@ -92,6 +106,12 @@ const styles = StyleSheet.create({
   label: {
     ...TYPOGRAPHY.preset.h3,
     color: COLORS.semantic.textPrimary,
+  },
+  saveStatus: { ...TYPOGRAPHY.preset.caption, color: COLORS.semantic.textSecondary },
+  heading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 20,
     marginTop: 18,
     marginBottom: 10,

@@ -10,8 +10,8 @@ import {
   where,
   writeBatch,
 } from "firebase/firestore";
-import { duplicateBrands, nutritionFields, variantKey, type NutritionEdit } from "@/src/features/admin/recipeVariants";
-import { brandKey, brandLabel, drinkNameKey } from "@/src/lib/recipeBrand";
+import { adminBrand, duplicateBrands, nutritionFields, variantKey, type NutritionEdit } from "@/src/features/admin/recipeVariants";
+import { brandLabel, drinkNameKey } from "@/src/lib/recipeBrand";
 import { db } from "../firebase";
 import { InquiryDoc, ReportDoc } from "@/src/types/admin";
 import { uploadIconToStorage } from "@/src/features/admin/uploadDrinkIcon";
@@ -175,7 +175,7 @@ export async function updateInquiryStatus(
 
 export async function getRecipeGroup(id: string, groupIds?: string) {
   const selected = await getDoc(doc(db, "recipes", id));
-  if (!selected.exists()) return null;
+  if (!selected.exists() || selected.get("deletedAt")) return null;
   const first = { ...selected.data(), id: selected.id } as Recipe;
   const name = drinkNameKey(first.name ?? "");
   if (!name) return [first];
@@ -189,7 +189,7 @@ export async function getRecipeGroup(id: string, groupIds?: string) {
       )
     : (await getDocs(collection(db, "recipes"))).docs;
   const siblings = candidates
-    .filter((snap) => snap.id !== id && snap.exists() && drinkNameKey(snap.get("name") ?? "") === name)
+    .filter((snap) => snap.id !== id && snap.exists() && !snap.get("deletedAt") && drinkNameKey(snap.get("name") ?? "") === name)
     .map((snap) => ({ ...snap.data(), id: snap.id } as Recipe))
     .sort((a, b) => brandLabel(a.brand).localeCompare(brandLabel(b.brand), "ko")
       || (a.mlPerServing ?? 0) - (b.mlPerServing ?? 0));
@@ -199,9 +199,10 @@ export async function getRecipeGroup(id: string, groupIds?: string) {
 export class DuplicateRecipeError extends Error {}
 
 async function checkAddedBrands(
-  inputs: RecipeWriteInput[], original: Recipe | undefined, edits: NutritionEdit[],
+  inputs: RecipeWriteInput[], original: Recipe | undefined, edits: NutritionEdit[], removedIds: string[],
 ) {
   const [first] = inputs;
+  if (!first) return;
   const sameRecipe = original && first.name === original.name && variantKey(first) === variantKey(original);
   const additions = sameRecipe ? inputs.slice(1) : inputs;
   if (!additions.length) return;
@@ -213,7 +214,7 @@ async function checkAddedBrands(
   ]);
   const pending = new Map(edits.map((edit) => [edit.id, edit.changes]));
   const others = snapshots.flatMap((snapshot) =>
-    snapshot.docs.filter((item) => item.id !== original?.id)
+    snapshot.docs.filter((item) => item.id !== original?.id && !removedIds.includes(item.id) && !item.get("deletedAt"))
       .map((item) => ({ ...item.data(), ...pending.get(item.id) })),
   );
   const duplicates = duplicateBrands(additions, others);
@@ -281,22 +282,23 @@ export async function saveRecipes(
   options: {
     original?: Recipe;
     edits: NutritionEdit[];
+    removedIds: string[];
     independentIcons?: boolean[];
     drinkUri?: string | null;
     ingredientUri?: string | null;
     reportId?: string;
   },
 ) {
-  if (!inputs.length) throw new Error("No recipes to create");
-  const { original } = options;
-  await checkAddedBrands(inputs, original, options.edits);
+  const { original, removedIds } = options;
+  if (!inputs.length && !removedIds.length) throw new Error("No recipes to save");
+  await checkAddedBrands(inputs, original, options.edits, removedIds);
   const refs = inputs.map((_, index) =>
     original && index === 0
       ? doc(db, "recipes", original.id)
       : doc(collection(db, "recipes")),
   );
   const sharedIcons: Record<string, unknown> = {};
-  if (options.drinkUri) {
+  if (refs.length && options.drinkUri) {
     const icon = await uploadIconToStorage({
       uri: options.drinkUri,
       folder: "drink-icons",
@@ -307,7 +309,7 @@ export async function saveRecipes(
     sharedIcons.iconStoragePath = icon.storagePath;
     sharedIcons.iconUpdatedAt = serverTimestamp();
   }
-  if (options.ingredientUri) {
+  if (refs.length && options.ingredientUri) {
     const icon = await uploadIconToStorage({
       uri: options.ingredientUri,
       folder: "ingredient-icons",
@@ -320,6 +322,12 @@ export async function saveRecipes(
   }
 
   const batch = writeBatch(db);
+  // Retain the recipe ID for historical entries. Public catalog queries require isPublic.
+  for (const id of removedIds) {
+    batch.update(doc(db, "recipes", id), {
+      isPublic: false, deletedAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: adminUid,
+    });
+  }
   inputs.forEach((input, index) => {
     const payload = {
       ...input,
@@ -333,7 +341,7 @@ export async function saveRecipes(
       const patch: Record<string, unknown> = { ...input };
       for (const [field] of nutritionFields) delete patch[field];
       delete patch.sizeLabel;
-      if (brandKey(input.brand) === brandKey(original.brand)) delete patch.brand;
+      if (adminBrand(input.brand) === adminBrand(original.brand)) delete patch.brand;
       for (const field of Object.keys(patch)) {
         const before = original[field as keyof Recipe];
         const value = patch[field];

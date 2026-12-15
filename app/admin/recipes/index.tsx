@@ -1,5 +1,5 @@
-import { sortByBrandAndVolume } from "@/src/features/admin/recipeVariants";
-import { brandLabel, drinkNameKey, groupDrinkResults } from "@/src/lib/recipeBrand";
+import { adminBrand, missingNutrition, sortByBrandAndVolume } from "@/src/features/admin/recipeVariants";
+import { drinkNameKey, groupDrinkResults } from "@/src/lib/recipeBrand";
 import {
   FlatList,
   Image,
@@ -29,8 +29,12 @@ import { DrinkIconKey } from "@/src/constants/icons";
 type RecipeItem = {
   id: string;
   name: string;
-  brand?: string;
+  brand: string;
+  rawBrand?: string;
   mlPerServing?: number;
+  caffeineMgPerServing?: number | null;
+  sugarGPerServing?: number | null;
+  calorieKcalPerServing?: number | null;
   sizeLabel?: string;
   category?: string;
   isPublic?: boolean;
@@ -108,9 +112,6 @@ function getCategoryLabel(category?: string) {
   return CATEGORY_LABEL_MAP[category] ?? category;
 }
 
-function getBrandLabel(brand?: string) {
-  return brandLabel(brand) || "공통";
-}
 
 function getCreatedAtMs(createdAt: unknown) {
   if (typeof (createdAt as { toMillis?: unknown })?.toMillis === "function") {
@@ -165,6 +166,7 @@ const AdminRecipesScreen = () => {
 
   const [selectedCategory, setSelectedCategory] =
     useState<(typeof CATEGORY_OPTIONS)[number]>("전체");
+  const [missingOnly, setMissingOnly] = useState(false);
   const [visibilityFilter, setVisibilityFilter] =
     useState<VisibilityFilter>("all");
 
@@ -196,13 +198,17 @@ const AdminRecipesScreen = () => {
     const recipesRef = collection(db, "recipes");
 
     const unsubscribe = onSnapshot(recipesRef, (snapshot) => {
-      const next: RecipeItem[] = snapshot.docs.map((docSnap) => {
+      const next: RecipeItem[] = snapshot.docs.filter(snap => !snap.get("deletedAt")).map((docSnap) => {
         const data = docSnap.data() as any;
         return {
           id: docSnap.id,
           name: data.name ?? "이름 없음",
-          brand: data.brand ?? "",
+          brand: adminBrand(data.brand),
+          rawBrand: data.brand,
           mlPerServing: data.mlPerServing,
+          caffeineMgPerServing: data.caffeineMgPerServing,
+          sugarGPerServing: data.sugarGPerServing,
+          calorieKcalPerServing: data.calorieKcalPerServing,
           sizeLabel: data.sizeLabel,
           category: data.category ?? "",
           isPublic: data.isPublic ?? true,
@@ -237,13 +243,14 @@ const AdminRecipesScreen = () => {
           (visibilityFilter === "hidden" && !isPublic);
 
         if (!matchesCategory || !matchesVisibility) return false;
+        if (missingOnly && !missingNutrition(item).length) return false;
         if (!q) return true;
 
         return (
           item.name.toLowerCase().includes(q) ||
           item.sizeLabel?.toLowerCase().includes(q) ||
-          (item.brand ?? "").toLowerCase().includes(q) ||
-          getBrandLabel(item.brand).toLowerCase().includes(q)
+          item.rawBrand?.toLowerCase().includes(q) ||
+          item.brand.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => a.name.localeCompare(b.name, "ko"));
@@ -251,7 +258,7 @@ const AdminRecipesScreen = () => {
     const sorted = [...filtered].sort((a, b) => {
       switch (sortBy) {
         case "brand":
-          return (a.brand ?? "").localeCompare(b.brand ?? "", "ko");
+          return a.brand.localeCompare(b.brand, "ko");
         case "category":
           return (a.category ?? "").localeCompare(b.category ?? "", "ko");
         case "createdAtNew": {
@@ -279,7 +286,7 @@ const AdminRecipesScreen = () => {
         ? { ...group, choices: sortByBrandAndVolume(group.choices) }
         : group,
     );
-  }, [recipes, search, selectedCategory, visibilityFilter, sortBy]);
+  }, [recipes, search, selectedCategory, visibilityFilter, missingOnly, sortBy]);
 
   const handleTogglePublic = async (item: RecipeItem) => {
     if (!user) return;
@@ -309,7 +316,8 @@ const AdminRecipesScreen = () => {
   };
 
   const renderRecipe = (recipe: RecipeItem, nested: boolean) => {
-    const brand = getBrandLabel(recipe.brand);
+    const brand = recipe.brand;
+    const missing = missingNutrition(recipe);
     const visible = recipe.isPublic !== false;
     return (
       <View key={recipe.id} style={[styles.recipeRow, nested && styles.variantRow]}>
@@ -331,6 +339,9 @@ const AdminRecipesScreen = () => {
               {recipe.sizeLabel ? ` · ${recipe.sizeLabel}` : ""}
               {recipe.mlPerServing ? ` · ${recipe.mlPerServing}mL` : ""}
             </AppText>
+            {missing.length > 0 && (
+              <AppText preset="caption">누락 · {missing.join(" · ")}</AppText>
+            )}
             <AppText preset="caption" style={styles.recipeMeta}>
               {visible ? "공개" : "숨김"} · 수정일 {formatDate(recipe.updatedAt)}
             </AppText>
@@ -471,7 +482,7 @@ const AdminRecipesScreen = () => {
 
             <View style={[styles.sectionCard, { marginBottom: 14 }]}>
               <AppText preset="h2" style={styles.sectionTitle}>
-                공개 상태
+                공개 상태 및 영양정보
               </AppText>
 
               <View style={styles.categoryWrap}>
@@ -499,6 +510,14 @@ const AdminRecipesScreen = () => {
                     </Pressable>
                   );
                 })}
+              </View>
+              <View style={styles.missingFilter}>
+                <AppText preset="body">영양정보 누락만 보기</AppText>
+                <Switch
+                  accessibilityLabel="영양정보 누락만 보기"
+                  value={missingOnly}
+                  onValueChange={setMissingOnly}
+                />
               </View>
             </View>
 
@@ -614,6 +633,7 @@ function formatDate(value: any) {
 }
 
 const styles = StyleSheet.create({
+  missingFilter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 12 },
   safe: {
     flex: 1,
   },

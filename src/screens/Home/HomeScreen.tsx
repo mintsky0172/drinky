@@ -1,4 +1,5 @@
-import { drinkLabel } from "@/src/lib/recipeBrand";
+import DayDrinkList from "@/src/components/home/DayDrinkList";
+import { goalPercent, groupDayDrinks } from "@/src/features/entries/homeOverview";
 import {
   Alert,
   Dimensions,
@@ -46,25 +47,24 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { useAuth } from "@/src/providers/AuthProvider";
 import IngredientIcon from "@/src/components/common/IngredientIcon";
 import AppText from "@/src/components/ui/AppText";
-import { listEntriesByDateKey } from "@/src/features/entries/entriesApi";
+import { QuickDrinkPicker } from "@/src/components/record/DrinkQuickPickModal";
+import { quickDetails, quickTitle, repeatPayload, type QuickDrink } from "@/src/features/entries/quickDrinks";
+import { saveEntry, listEntriesByDateKey } from "@/src/features/entries/entriesApi";
 import {
   getGuestDailySummary,
   saveGuestDailySummary,
 } from "@/src/features/entries/repositories/guestDailySummariesRepository";
 import { getGuestGoals } from "@/src/features/entries/repositories/guestGoalsRepository";
 import { DEFAULT_GOALS, type UserGoals } from "@/src/lib/user";
-import { hasIncompleteNutrition } from "@/src/features/entries/hasIncompleteNutrition";
+import { missingNutrients } from "@/src/features/entries/hasIncompleteNutrition";
 
 type SummaryCard = {
   label: "수분💧" | "카페인☕️" | "당류🍭" | "열량🔥";
   value: string;
+  percent: number | null;
+  amount: number;
   status: VariantLevelLabel;
   variant: "water" | "caffeine" | "sugar" | "calorie";
-};
-
-type TodayDrinkItem = {
-  name: string;
-  servingsText: string;
 };
 
 type SummaryTotals = {
@@ -193,16 +193,6 @@ function pickSummaryText(levels: {
 }
 
 function buildOverviewFromEntries(entries: any[]) {
-  const byDrink = new Map<
-    string,
-    {
-      name: string;
-      unit: "cup" | "ml";
-      servings: number;
-      totalMl: number;
-    }
-  >();
-
   let nextTotals: SummaryTotals = {
     waterMl: 0,
     caffeineMg: 0,
@@ -215,25 +205,7 @@ function buildOverviewFromEntries(entries: any[]) {
   >();
 
   entries.forEach((e) => {
-    const name = drinkLabel(
-      (e.drinkName as string) ?? "알 수 없는 음료",
-      (e.recipeSnapshot as { brand?: string } | null)?.brand,
-      typeof e.sizeLabel === "string" ? e.sizeLabel : null,
-    );
-    const unit = (e.unit as "cup" | "ml") ?? "cup";
-    const servings = Number(e.servings ?? 0);
     const totalMl = Number(e.totalMl ?? 0);
-
-    const key = `${name}::${unit}`;
-    const prev = byDrink.get(key);
-
-    byDrink.set(key, {
-      name,
-      unit,
-      servings: (prev?.servings ?? 0) + servings,
-      totalMl: (prev?.totalMl ?? 0) + totalMl,
-    });
-
     nextTotals = {
       waterMl: nextTotals.waterMl + (e.isWaterOnly ? totalMl : 0),
       caffeineMg: nextTotals.caffeineMg + Number(e.totalCaffeineMg ?? 0),
@@ -273,16 +245,10 @@ function buildOverviewFromEntries(entries: any[]) {
       sugarG: Math.max(0, Math.round(nextTotals.sugarG)),
       calorieKcal: Math.max(0, Math.round(nextTotals.calorieKcal)),
     },
-    todayDrinks: Array.from(byDrink.values()).map((d) => ({
-      name: d.name,
-      servingsText:
-        d.unit === "cup"
-          ? `${Math.round(d.servings)}잔`
-          : `${Math.round(d.totalMl)}mL`,
-    })),
+    todayDrinks: groupDayDrinks(entries),
     topIconKey,
     topIconUrl,
-    hasUnknownNutrition: hasIncompleteNutrition(entries),
+    missing: missingNutrients(entries),
   };
 }
 
@@ -307,7 +273,7 @@ const HomeScreen = () => {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const calendar = require("@/assets/tabs/calendar_inactive.png");
 
-  const [todayDrinks, setTodayDrinks] = useState<TodayDrinkItem[]>([]);
+  const [todayDrinks, setTodayDrinks] = useState<ReturnType<typeof groupDayDrinks>>([]);
   const [totals, setTotals] = useState<SummaryTotals>({
     waterMl: 0,
     caffeineMg: 0,
@@ -317,31 +283,45 @@ const HomeScreen = () => {
 
   const [goals, setGoals] = useState<UserGoals>(DEFAULT_GOALS);
 
-  const [hasUnknownNutrition, setHasUnknownNutrition] = useState(false);
+  const [missing, setMissing] = useState(() => missingNutrients([]));
+  const incomplete = Object.values(missing).some(Boolean);
+  const [loadedDay, setLoadedDay] = useState("");
+  const [failedDay, setFailedDay] = useState("");
+  const dayId = JSON.stringify([user?.uid ?? null, todayKey]);
+  const ready = loadedDay === dayId && failedDay !== dayId;
+  const isToday = todayKey === toDateKey(new Date());
   const [nutritionToolTipOpen, setNutritionToolTipOpen] = useState(false);
 
   const cards: SummaryCard[] = useMemo(
     () => [
       {
         label: "수분💧",
+        amount: totals.waterMl,
+        percent: goalPercent(totals.waterMl, goals.waterMl),
         value: `${totals.waterMl.toLocaleString()}mL`,
         status: getLevelWater(totals.waterMl, goals.waterMl),
         variant: "water",
       },
       {
         label: "카페인☕️",
+        amount: totals.caffeineMg,
+        percent: goalPercent(totals.caffeineMg, goals.caffeineMg),
         value: `${totals.caffeineMg.toLocaleString()}mg`,
         status: getLevelOptional(totals.caffeineMg, goals.caffeineMg),
         variant: "caffeine",
       },
       {
         label: "당류🍭",
+        amount: totals.sugarG,
+        percent: goalPercent(totals.sugarG, goals.sugarG),
         value: `${totals.sugarG.toLocaleString()}g`,
         status: getLevelOptional(totals.sugarG, goals.sugarG),
         variant: "sugar",
       },
       {
         label: "열량🔥",
+        amount: totals.calorieKcal,
+        percent: goalPercent(totals.calorieKcal, goals.calorieKcal),
         value: `${totals.calorieKcal.toLocaleString()}kcal`,
         status: getLevelOptional(totals.calorieKcal, goals.calorieKcal),
         variant: "calorie",
@@ -360,14 +340,18 @@ const HomeScreen = () => {
     );
 
     return (
-      waterLevel === "적절" &&
+      ready && !incomplete && waterLevel === "적절" &&
       caffeineLevel === "적절" &&
       sugarLevel === "적절" &&
       calorieLevel === "적절"
     );
-  }, [totals, goals]);
+  }, [totals, goals, ready, incomplete]);
 
   const [todayOneLine, setTodayOneLine] = useState("");
+  const [memoStatus, setMemoStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const pendingMemo = useRef<(() => void) | null>(null);
+  const memoVersion = useRef<symbol | null>(null);
+  const memoDirty = useRef(false);
   const [goalsAchieved, setGoalsAchieved] = useState(false);
   const [hasSeenGoalConfettiToday, setHasSeenGoalConfettiToday] =
     useState(false);
@@ -402,6 +386,17 @@ const HomeScreen = () => {
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reviewPromptCheckedDateRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setMemoStatus("idle");
+    setTodayOneLine("");
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      pendingMemo.current?.();
+      memoVersion.current = null;
+      memoDirty.current = false;
+    };
+  }, [dayId]);
 
   const getSummaryRef = useCallback(() => {
     if (!user) return null;
@@ -445,11 +440,13 @@ const HomeScreen = () => {
         const overview = buildOverviewFromEntries(entries);
         setTodayDrinks(overview.todayDrinks);
         setTotals(overview.totals);
-        setHasUnknownNutrition(overview.hasUnknownNutrition);
+        setMissing(overview.missing);
+        setLoadedDay(dayId);
+        setFailedDay("");
         setTopIconKey(overview.topIconKey);
         setTopIconUrl(overview.topIconUrl);
         setGoals(guestGoals);
-        setTodayOneLine(summary?.oneLine ?? "");
+        if (!memoDirty.current) setTodayOneLine(summary?.oneLine ?? "");
         setOverrideIconKey(
           summary?.overrideIconKey == null
             ? null
@@ -459,11 +456,12 @@ const HomeScreen = () => {
         setHasSeenGoalConfettiToday(Boolean(summary?.confettiShown));
       };
 
-      void run();
+      void run().catch(() => {
+        if (!cancelled) setFailedDay(dayId);
+      });
 
       return () => {
         cancelled = true;
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       };
     }
 
@@ -516,7 +514,7 @@ const HomeScreen = () => {
       async (snap) => {
         if (snap.exists()) {
           const data = snap.data() as any;
-          setTodayOneLine(data.oneLine ?? "");
+          if (!memoDirty.current) setTodayOneLine(data.oneLine ?? "");
           setGoalsAchieved(Boolean(data.goalsAchieved));
           setHasSeenGoalConfettiToday(Boolean(data.confettiShown));
           const overrideRaw = data.overrideIconKey;
@@ -527,7 +525,7 @@ const HomeScreen = () => {
           );
         } else {
           setOverrideIconKey(null);
-          setTodayOneLine("");
+          if (!memoDirty.current) setTodayOneLine("");
           setGoalsAchieved(false);
           setHasSeenGoalConfettiToday(false);
 
@@ -546,7 +544,7 @@ const HomeScreen = () => {
       () => {
         // 실패하면 그냥 빈 값
         setOverrideIconKey(null);
-        setTodayOneLine("");
+        if (!memoDirty.current) setTodayOneLine("");
         setGoalsAchieved(false);
         setHasSeenGoalConfettiToday(false);
       },
@@ -559,10 +557,12 @@ const HomeScreen = () => {
         const dailyEntryDocs = snap.docs;
 
         const overview = buildOverviewFromEntries(
-          dailyEntryDocs.map((entryDoc) => entryDoc.data()),
+          dailyEntryDocs.map(entryDoc => ({ ...entryDoc.data(), id: entryDoc.id })),
         );
         setTotals(overview.totals);
-        setHasUnknownNutrition(overview.hasUnknownNutrition);
+        setMissing(overview.missing);
+        setLoadedDay(dayId);
+        setFailedDay("");
         setTodayDrinks(overview.todayDrinks);
         setTopIconKey(overview.topIconKey);
         setTopIconUrl(overview.topIconUrl);
@@ -573,18 +573,18 @@ const HomeScreen = () => {
         setTotals({ waterMl: 0, caffeineMg: 0, sugarG: 0, calorieKcal: 0 });
         setTopIconKey(null);
         setTopIconUrl(null);
-        setHasUnknownNutrition(false);
+        setMissing(missingNutrients([]));
+        setFailedDay(dayId);
       },
     );
 
-    // 언마운트 시 구독 해제 + 타이머 정리
+    // 구독 해제
     return () => {
       unsubUser();
       unsubSummary();
       unsubEntries();
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [todayKey, user, initializing, guestRefreshToken]);
+  }, [todayKey, user, initializing, guestRefreshToken, dayId]);
 
   useEffect(() => {
     setGoalsAchieved(isBalanced);
@@ -632,7 +632,7 @@ const HomeScreen = () => {
     const checkReviewPrompt = async () => {
       if (initializing || !user) return;
       if (todayKey !== toDateKey(new Date())) return;
-      if (todayDrinks.length === 0) return;
+      if (!ready || todayDrinks.length === 0) return;
       if (reviewPromptCheckedDateRef.current === todayKey) return;
 
       reviewPromptCheckedDateRef.current = todayKey;
@@ -653,7 +653,7 @@ const HomeScreen = () => {
 
     // A review request is optional and must never interrupt recording.
     void checkReviewPrompt().catch(() => {});
-  }, [initializing, todayDrinks.length, todayKey, user]);
+  }, [initializing, ready, todayDrinks.length, todayKey, user]);
 
   /** 2) 아이콘 선택: 즉시 저장 */
   const handleSelectIcon = async (key: IngredientIconKey) => {
@@ -692,32 +692,66 @@ const HomeScreen = () => {
     }
   };
 
-  /** 4) 오늘의 한 줄 : 디바운스 자동 저장 */
   const handleChangeOneLine = (text: string) => {
     setTodayOneLine(text);
-
-    // 타이핑 중이면 이전 타이머 취소
+    setMemoStatus("saving");
+    memoDirty.current = true;
+    const version = Symbol();
+    memoVersion.current = version;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-
-    saveTimerRef.current = setTimeout(async () => {
+    // Keep the original date's save callback if the user switches days before the debounce.
+    const commit = async () => {
+      pendingMemo.current = null;
       try {
         await saveSummary({ oneLine: text.trim() });
+        if (version !== memoVersion.current) return;
+        memoDirty.current = false;
+        setMemoStatus("saved");
+        saveTimerRef.current = setTimeout(() => setMemoStatus("idle"), 2200);
       } catch {
-        Toast.show({ type: "error", text1: "오늘의 한 줄 저장 실패" });
+        if (version === memoVersion.current) {
+          pendingMemo.current = commit;
+          setMemoStatus("failed");
+        } else {
+          Toast.show({ type: "error", text1: "오늘의 한 줄 저장 실패" });
+        }
       }
-    }, 600);
+    };
+    pendingMemo.current = commit;
+    saveTimerRef.current = setTimeout(commit, 600);
   };
 
-  /** 5) 제출 : 즉시 저장 + 타이머 취소 */
-  const handleSubmitOneLine = async () => {
+  const handleSubmitOneLine = () => {
+    if (!pendingMemo.current) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setMemoStatus("saving");
+    pendingMemo.current();
+  };
 
-    try {
-      await saveSummary({ oneLine: todayOneLine.trim() });
-      Toast.show({ type: "success", text1: "오늘의 한 줄 저장 완료!" });
-    } catch {
-      Toast.show({ type: "error", text1: "오늘의 한 줄 저장 실패" });
-    }
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickSaving, setQuickSaving] = useState(false);
+  const confirmQuickRecord = (drink: QuickDrink) => {
+    const date = selectedDate;
+    Alert.alert(
+      "이대로 기록할까요?",
+      [quickTitle(drink), quickDetails(drink), toKoreanDateLabel(date) + " · 현재 시각"].join("\n"),
+      [
+        { text: "취소", style: "cancel" },
+        { text: "기록하기", onPress: async () => {
+          setQuickOpen(false);
+          setQuickSaving(true);
+          try {
+            await saveEntry(repeatPayload(drink, date));
+            if (!user) setGuestRefreshToken(value => value + 1);
+            Toast.show({ type: "success", text1: drink.name + " 기록 완료" });
+          } catch {
+            Alert.alert("기록을 저장하지 못했어요", "음료 기록 화면에서 다시 시도해 주세요.");
+          } finally {
+            setQuickSaving(false);
+          }
+        } },
+      ],
+    );
   };
 
   const onPressWrite = () => {
@@ -796,27 +830,32 @@ const HomeScreen = () => {
             </View>
           </View>
           {/* 오늘의 음료 목록 */}
-          <Text style={styles.sectionTitle}>오늘 마신 음료</Text>
-          <View style={styles.listCard}>
-            {todayDrinks.length ? (
-              todayDrinks.map((d, idx) => (
-                <Text key={`${d.name}-${idx}`} style={styles.bulletItem}>
-                  • {d.name} {d.servingsText}
-                </Text>
-              ))
-            ) : (
-              <Text style={styles.bulletItem}>• 아직 기록한 음료가 없어요</Text>
-            )}
+          <View style={styles.quickHeader}>
+            <Text style={styles.summaryHeaderTitle}>{isToday ? "오늘 마신 음료" : "이날 마신 음료"}</Text>
+            <Pressable style={styles.quickButton} accessibilityRole="button"
+              disabled={quickSaving || initializing} onPress={() => setQuickOpen(true)} hitSlop={5}>
+              <Ionicons name="flash-outline" size={15} color={COLORS.semantic.textSecondary} />
+              <Text style={styles.quickLabel}>{quickSaving ? "저장 중…" : "빠른 기록"}</Text>
+            </Pressable>
           </View>
+          {ready ? (
+            <DayDrinkList key={dayId} drinks={todayDrinks} onCreate={onPressWrite} today={isToday} />
+          ) : (
+            <Text style={styles.statusLine}>
+              {failedDay === dayId ? "기록을 불러오지 못했어요." : "기록을 불러오는 중이에요…"}
+            </Text>
+          )}
           {/* 요약 타이틀 + 정보 */}
           <View style={styles.summaryHeaderRow}>
             <Text style={styles.summaryHeaderTitle}>
-              오늘의 수분/카페인/당/칼로리{"\n"}섭취량
+              {isToday ? "오늘의 섭취량" : "이날의 섭취량"}
             </Text>
 
             <View style={styles.tooltipAnchor}>
               <Pressable
                 hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="섭취량 계산 기준"
                 onPress={() => {
                   setNutritionToolTipOpen(true);
                 }}
@@ -858,37 +897,42 @@ const HomeScreen = () => {
           </View>
           {/* 수분/카페인/당/칼로리 카드 */}
           <View style={styles.cardRow}>
-            {cards.map((c) => (
-              <View
-                key={c.variant}
-                style={[styles.miniCard, miniCardVariant(c.status)]}
-              >
-                <Text style={styles.miniCardLabel}>{c.label}</Text>
-                <Text style={styles.miniCardValue}>{c.value}</Text>
-                <Text
-                  style={[
-                    styles.miniCardStatus,
-                    miniCardStatusVariant(c.status),
-                  ]}
-                >
-                  {c.status}
-                </Text>
-              </View>
-            ))}
+            {cards.map(c => {
+              const partial = c.variant !== "water" && missing[c.variant];
+              const unavailable = partial && !c.amount;
+              const neutral = !ready || !todayDrinks.length || partial || c.percent === null;
+              return (
+                <View key={c.variant} style={[styles.miniCard, neutral ? styles.neutralCard : miniCardVariant(c.status)]}>
+                  <View style={styles.cardHeading}>
+                    <Text style={styles.miniCardLabel}>{c.label}</Text>
+                    {ready && partial && (
+                      <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel={c.label + " 누락 정보 안내"}
+                        onPress={() => Alert.alert("일부 정보가 없어요", "음료나 토핑에서 확인된 값만 합산했어요. 실제 섭취량은 표시된 값보다 많을 수 있어요.")}>
+                        <Ionicons name="information-circle-outline" color={COLORS.semantic.textSecondary} size={16} />
+                      </Pressable>
+                    )}
+                  </View>
+                  <Text style={styles.miniCardValue}>{!ready ? "—" : unavailable ? "정보 부족" : c.value}</Text>
+                  {ready && !unavailable && c.percent !== null && (
+                    <View style={styles.track}>
+                      <View style={[styles.fill, {
+                        width: `${Math.min(c.percent, 100)}%`,
+                        backgroundColor: neutral ? COLORS.primary.latte : miniCardStatusVariant(c.status).color,
+                      }]} />
+                    </View>
+                  )}
+                  <Text style={styles.miniCardStatus}>
+                    {!ready ? "—" : unavailable ? "합계 미확인" : c.percent === null ? "목표 미설정" : `목표 대비 ${c.percent}%`}
+                    {ready && partial ? " · 일부 누락" : !neutral ? ` · ${c.status}` : ""}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
 
-          {hasUnknownNutrition && (
-            <AppText
-              style={styles.unknownHint}
-              preset="caption"
-              color={COLORS.semantic.textSecondary}
-            >
-              음료나 토핑의 영양정보가 일부 없어 확인된 값만 합산했어요.
-            </AppText>
+          {ready && todayDrinks.length > 0 && !incomplete && (
+            <Text style={styles.statusLine}>{summaryText}</Text>
           )}
-
-          {/* 오늘의 요약 */}
-          <Text style={styles.statusLine}>{summaryText}</Text>
           {/* 오늘의 한줄 */}
           <TodayMemoCard
             icon={
@@ -899,6 +943,7 @@ const HomeScreen = () => {
               />
             }
             oneLine={todayOneLine}
+            saveStatus={memoStatus}
             onPressIcon={() => setIconPickerOpen(true)}
             onChangeOneLine={handleChangeOneLine}
             onSubmitOneLine={handleSubmitOneLine}
@@ -956,6 +1001,9 @@ const HomeScreen = () => {
           ) : null}
         </ScrollView>
       </View>
+      {quickOpen && (
+        <QuickDrinkPicker title="빠른 기록" onClose={() => setQuickOpen(false)} onPick={confirmQuickRecord} />
+      )}
       <View pointerEvents="box-none" style={styles.floatingActionArea}>
         <Pressable
           accessibilityRole="button"
@@ -1062,27 +1110,15 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.preset.h3,
     color: COLORS.semantic.textPrimary,
   },
-  sectionTitle: {
-    ...TYPOGRAPHY.preset.h3,
-    color: COLORS.semantic.textPrimary,
-    paddingHorizontal: 20,
-    marginTop: 8,
-    marginBottom: 10,
+  quickHeader: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    marginHorizontal: 20, marginBottom: 8,
   },
-  listCard: {
-    marginHorizontal: 20,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.ui.border,
-    backgroundColor: COLORS.semantic.surface,
+  quickButton: {
+    flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: COLORS.base.warmBeige,
+    paddingHorizontal: 12, minHeight: 34, borderRadius: 17,
   },
-  bulletItem: {
-    ...TYPOGRAPHY.preset.body,
-    color: COLORS.semantic.textPrimary,
-    lineHeight: 22,
-  },
+  quickLabel: { ...TYPOGRAPHY.preset.body, color: COLORS.semantic.textSecondary },
   summaryHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1115,10 +1151,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  neutralCard: { backgroundColor: COLORS.base.creamPaper, borderColor: COLORS.ui.border },
+  cardHeading: { flexDirection: "row", gap: 4, alignItems: "center", marginBottom: 4 },
+  track: { width: "84%", height: 5, borderRadius: 3, backgroundColor: COLORS.base.warmBeige, marginBottom: 7 },
+  fill: { height: "100%", borderRadius: 3 },
   miniCardLabel: {
     ...TYPOGRAPHY.preset.caption,
     color: COLORS.semantic.textPrimary,
-    marginBottom: 6,
   },
   miniCardValue: {
     ...TYPOGRAPHY.preset.h3,
@@ -1127,6 +1166,8 @@ const styles = StyleSheet.create({
   },
   miniCardStatus: {
     ...TYPOGRAPHY.preset.caption,
+    color: COLORS.semantic.textSecondary,
+    textAlign: "center",
   },
   statusLine: {
     ...TYPOGRAPHY.preset.caption,
@@ -1272,9 +1313,5 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  unknownHint: {
-    marginTop: 5,
-    opacity: 0.7,
-    textAlign: "center",
-  },
+
 });
