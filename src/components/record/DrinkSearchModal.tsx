@@ -287,7 +287,7 @@ const DrinkSearchModal = ({
         </View>
 
         <View style={styles.searchInputWrap}>
-          {!query ? (
+          {!query && !choosing ? (
             <Text pointerEvents="none" style={styles.searchPlaceholder}>
               음료명 또는 브랜드 검색
             </Text>
