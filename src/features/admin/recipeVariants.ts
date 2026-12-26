@@ -36,12 +36,20 @@ export function newVariant(id: number, brand = "") {
 
 export type VariantDraft = ReturnType<typeof newVariant> & { sizeSourceId?: number };
 
-export function newSize(id: number, source: VariantDraft, copyNutrition: boolean): VariantDraft {
-  const row = newVariant(id, adminBrand(source.brand));
-  if (copyNutrition) {
-    for (const [field] of nutritionFields) row[field] = source[field];
-  }
-  return { ...row, sizeSourceId: source.sizeSourceId ?? source.id };
+export function newSize(id: number, source: VariantDraft): VariantDraft {
+  return { ...newVariant(id, adminBrand(source.brand)), sizeSourceId: source.sizeSourceId ?? source.id };
+}
+
+type SearchFields = { aliases?: string[]; searchKeywords?: string[]; tags?: string[] };
+
+export function uniqueValues(values: string[]) {
+  return Array.from(new Set(values.map(value => value.trim()).filter(Boolean)));
+}
+
+export function mergeSearchFields(current: SearchFields, source: SearchFields) {
+  const merge = (key: keyof SearchFields) =>
+    uniqueValues([...(current[key] ?? []), ...(source[key] ?? [])]);
+  return { aliases: merge("aliases"), searchKeywords: merge("searchKeywords"), tags: merge("tags") };
 }
 
 export function sortByBrandAndVolume<T extends {

@@ -19,6 +19,8 @@ import {
   adminBrand,
   existingVariant,
   missingNutrition,
+  mergeSearchFields,
+  uniqueValues,
   newSize,
   NO_BRAND,
   newVariant,
@@ -29,6 +31,7 @@ import {
   sortEditDrafts,
   type VariantDraft,
 } from "@/src/features/admin/recipeVariants";
+import SearchFieldPicker from "./SearchFieldPicker";
 import Toast from "react-native-toast-message";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -156,8 +159,8 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
       return row;
     }));
   };
-  const addSize = (source: VariantDraft, copyNutrition = false) => {
-    const row = newSize(nextId.current++, source, copyNutrition);
+  const addSize = (source: VariantDraft) => {
+    const row = newSize(nextId.current++, source);
     const brand = row.brand;
     setCollapsed(keys => keys.filter(key => key !== groupKey(source)));
     setSizeFocus(row.id);
@@ -188,6 +191,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
     "drink" | "ingredient" | null
   >(null);
 
+  const [pickingSearchFields, setPickingSearchFields] = useState(false);
   const [aliasDraft, setAliasDraft] = useState("");
   const [keywordDraft, setKeywordDraft] = useState("");
   const [tagDraft, setTagDraft] = useState("");
@@ -457,16 +461,6 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
                     <Ionicons name="add" size={16} color={COLORS.semantic.textPrimary} />
                     <AppText preset="body">사이즈 추가</AppText>
                   </Pressable>
-                  <Pressable
-                    style={styles.addSize}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${draft.brand || NO_BRAND} 영양정보 복사해 추가`}
-                    disabled={saving}
-                    onPress={() => addSize(draft, true)}
-                  >
-                    <Ionicons name="copy-outline" size={16} color={COLORS.semantic.textPrimary} />
-                    <AppText preset="body">영양정보 복사해 추가</AppText>
-                  </Pressable>
                 </View>
               </View>
             )}
@@ -641,6 +635,31 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
                 검색용 필드
               </AppText>
 
+              <Pressable
+                style={[styles.addBrand, styles.inputGroup]}
+                accessibilityRole="button"
+                disabled={saving}
+                onPress={() => setPickingSearchFields(true)}
+              >
+                <Ionicons name="copy-outline" size={16} color={COLORS.semantic.textPrimary} />
+                <AppText preset="body">다른 음료의 검색용 필드 복사</AppText>
+              </Pressable>
+              {pickingSearchFields && (
+                <SearchFieldPicker
+                  onClose={() => setPickingSearchFields(false)}
+                  onSelect={source => {
+                    const merged = mergeSearchFields(keywords, source);
+                    setAliases(merged.aliases);
+                    setSearchKeywords(merged.searchKeywords);
+                    setTags(merged.tags);
+                    setAliasDraft("");
+                    setKeywordDraft("");
+                    setTagDraft("");
+                    setPickingSearchFields(false);
+                  }}
+                />
+              )}
+
               <ChipInput
                 label="동의어"
                 draft={aliasDraft}
@@ -809,10 +828,6 @@ function splitCommaText(text: string) {
     .split(",")
     .map((v) => v.trim())
     .filter(Boolean);
-}
-
-function uniqueValues(values: string[]) {
-  return Array.from(new Set(values.map((v) => v.trim()).filter(Boolean)));
 }
 
 function ChipInput({

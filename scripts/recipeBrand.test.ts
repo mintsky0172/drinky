@@ -6,7 +6,7 @@ import {
   brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
   multiBrandNames, recipesForBrand, recipeSizes, groupSearchResults, resolveSizeSelection, sizeDescription, sortByBrandLabel,
 } from "../src/lib/recipeBrand";
-import { adminRecipeGroups, recipeRecordCount, renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
+import { mergeSearchFields, adminRecipeGroups, recipeRecordCount, renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
 import { recipeFavorite, quickDrink, quickLists, quickDetails, repeatPayload } from "../src/features/entries/quickDrinks";
 import { amountInput, convertAmount, cupLabel, recordEditKey, saveBlockReason, stepAmount } from "../src/features/entries/recordForm";
@@ -722,15 +722,22 @@ test("admin normalizes unbranded records and detects legacy duplicates", () => {
   assert.equal(prepareVariants([newVariant(0)]).variants[0].brand, "브랜드 없음");
 });
 
-test("copying a size keeps zeroes, blanks and the original source but clears the size name", () => {
+test("adding a size keeps the brand and root without copying any nutrition", () => {
   const source = { ...newVariant(3, "mega"), sizeSourceId: 1, sizeLabel: "S",
-    mlPerServing: "250", caffeineMgPerServing: "0", sugarGPerServing: "2.5" };
-  const copy = newSize(4, source, true);
-  assert.deepEqual(copy, { ...source, id: 4, sizeLabel: "" });
-  copy.mlPerServing = "400";
-  assert.equal(source.mlPerServing, "250");
-  assert.equal(newSize(5, source, false).sugarGPerServing, "");
-  assert.deepEqual(missingNutrition(copy), ["칼로리"]);
+    mlPerServing: "250", caffeineMgPerServing: "0", sugarGPerServing: "2.5", calorieKcalPerServing: "20" };
+  assert.deepEqual(newSize(4, source), { ...newVariant(4, "mega"), sizeSourceId: 1 });
+  assert.equal(newSize(5, newVariant(2)).sizeSourceId, 2);
+});
+
+test("search field copy preserves edits, deduplicates each field and excludes unrelated data", () => {
+  const source = { name: "라떼", mlPerServing: 250, aliases: ["라테 ", "", "카페라테"],
+    searchKeywords: ["우유", "우유"], tags: ["커피"] };
+  const current = { aliases: ["라테"], tags: ["아이스"] };
+  const merged = mergeSearchFields(current, source);
+  assert.deepEqual(merged, { aliases: ["라테", "카페라테"], searchKeywords: ["우유"], tags: ["아이스", "커피"] });
+  assert.deepEqual(mergeSearchFields(merged, source), merged);
+  assert.deepEqual(mergeSearchFields(merged, {}), merged);
+  assert.deepEqual(current.tags, ["아이스"]);
 });
 
 test("nutrition filter treats zero nutrients as complete and requires positive volume", () => {
@@ -770,7 +777,7 @@ test("removing the opened brand leaves sibling updates and new sizes independent
   assert.deepEqual(result.removedIds, ["a", "b"]);
   assert.deepEqual(result.variants, []);
   assert.deepEqual(result.edits, [{ id: "c", changes: { sugarGPerServing: 5 } }]);
-  const withSize = prepareVariants([remaining, { ...newSize(3, remaining, true), sizeLabel: "L" }], saved);
+  const withSize = prepareVariants([remaining, { ...newSize(3, remaining), sizeLabel: "L" }], saved);
   assert.deepEqual(withSize.sources, [2]);
   assert.equal(withSize.variants[0].brand, "공차");
 });
