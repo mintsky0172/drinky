@@ -78,14 +78,14 @@ export const TYPOGRAPHY = {
       letterSpacing: 0,
     },
     bodyMedium: {
-      fontFamily: "System",
+      fontFamily: "Iseoyun",
       fontSize: 16,
       lineHeight: 22,
       letterSpacing: 0,
       fontWeight: "500",
     },
     bodySmall: {
-      fontFamily: "System",
+      fontFamily: "Iseoyun",
       fontSize: 14,
       lineHeight: 20,
       letterSpacing: 0,
