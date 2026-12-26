@@ -40,7 +40,7 @@ export function newSize(id: number, source: VariantDraft): VariantDraft {
   return { ...newVariant(id, adminBrand(source.brand)), sizeSourceId: source.sizeSourceId ?? source.id };
 }
 
-type SearchFields = { aliases?: string[]; searchKeywords?: string[]; tags?: string[] };
+export type SearchFields = { aliases?: string[]; searchKeywords?: string[]; tags?: string[] };
 
 export function uniqueValues(values: string[]) {
   return Array.from(new Set(values.map(value => value.trim()).filter(Boolean)));
@@ -50,6 +50,19 @@ export function mergeSearchFields(current: SearchFields, source: SearchFields) {
   const merge = (key: keyof SearchFields) =>
     uniqueValues([...(current[key] ?? []), ...(source[key] ?? [])]);
   return { aliases: merge("aliases"), searchKeywords: merge("searchKeywords"), tags: merge("tags") };
+}
+
+export function groupSearchFieldSources<T extends SearchFields & {
+  id: string;
+  name: string;
+  iconUrl?: string | null;
+  drinkIconKey?: string;
+}>(rows: T[]) {
+  return groupDrinkResults(rows, "allNames").map(({ key, item, choices }) => {
+    const fields = choices.reduce<SearchFields>(mergeSearchFields, {});
+    const icon = choices.find(row => row.iconUrl || (row.drinkIconKey && row.drinkIconKey !== "default")) ?? item;
+    return { key, name: item.name, icon, choices, fields };
+  }).filter(({ fields }) => fields.aliases?.length || fields.searchKeywords?.length || fields.tags?.length);
 }
 
 export function sortByBrandAndVolume<T extends {

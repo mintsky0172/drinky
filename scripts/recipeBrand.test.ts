@@ -6,7 +6,7 @@ import {
   brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
   multiBrandNames, recipesForBrand, recipeSizes, groupSearchResults, resolveSizeSelection, sizeDescription, sortByBrandLabel,
 } from "../src/lib/recipeBrand";
-import { mergeSearchFields, adminRecipeGroups, recipeRecordCount, renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
+import { groupSearchFieldSources, mergeSearchFields, adminRecipeGroups, recipeRecordCount, renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
 import { recipeFavorite, quickDrink, quickLists, quickDetails, repeatPayload } from "../src/features/entries/quickDrinks";
 import { amountInput, convertAmount, cupLabel, recordEditKey, saveBlockReason, stepAmount } from "../src/features/entries/recordForm";
@@ -915,4 +915,17 @@ test("popular admin rows rank filtered totals and preserve brand and size order"
   assert.deepEqual(groups[0].choices.map(r => r.id), ["a", "s", "l"]);
   assert.equal(adminRecipeGroups(rows.filter(r => r.id !== "a"), true)[2].recordCount, 6);
   assert.equal(adminRecipeGroups(rows, false)[0].item.id, "tea");
+});
+
+test("copy picker groups sizes and brands, keeps brand search and merges distinct search fields", () => {
+  const groups = groupSearchFieldSources([
+    { id: "1", name: "카페 라떼", brand: "A", sizeLabel: "S", aliases: ["라테"] },
+    { id: "2", name: "카페라떼", brand: "A", sizeLabel: "L", aliases: ["라테"], tags: ["커피"] },
+    { id: "3", name: "카페라떼", brand: "공차", iconUrl: "latte.png", searchKeywords: ["우유"] },
+    { id: "4", name: "물", tags: [] },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].icon.iconUrl, "latte.png");
+  assert.ok(groups[0].choices.some(row => matchesDrink(row, "공차")));
+  assert.deepEqual(groups[0].fields, { aliases: ["라테"], tags: ["커피"], searchKeywords: ["우유"] });
 });
