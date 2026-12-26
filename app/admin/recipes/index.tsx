@@ -1,5 +1,5 @@
-import { adminBrand, missingNutrition, sortByBrandAndVolume } from "@/src/features/admin/recipeVariants";
-import { drinkNameKey, groupDrinkResults } from "@/src/lib/recipeBrand";
+import { adminBrand, adminRecipeGroups, missingNutrition, recipeRecordCount } from "@/src/features/admin/recipeVariants";
+import { drinkNameKey } from "@/src/lib/recipeBrand";
 import {
   FlatList,
   Image,
@@ -31,6 +31,7 @@ type RecipeItem = {
   name: string;
   brand: string;
   rawBrand?: string;
+  recordCount: number;
   mlPerServing?: number;
   caffeineMgPerServing?: number | null;
   sugarGPerServing?: number | null;
@@ -47,7 +48,7 @@ type RecipeItem = {
 
 type VisibilityFilter = "all" | "public" | "hidden";
 
-type SortOption = "name" | "brand" | "category" | "createdAtNew" | "createdAtOld";
+type SortOption = "name" | "popular" | "brand" | "category" | "createdAtNew" | "createdAtOld";
 
 const CATEGORY_OPTIONS = [
   "전체",
@@ -101,6 +102,7 @@ const CATEGORY_LABEL_MAP: Record<string, string> = {
 
 const SORT_OPTIONS: { key: SortOption; label: string }[] = [
   { key: "name", label: "이름순" },
+  { key: "popular", label: "인기순" },
   { key: "brand", label: "브랜드순" },
   { key: "category", label: "카테고리순" },
   { key: "createdAtNew", label: "최근 등록순" },
@@ -205,6 +207,7 @@ const AdminRecipesScreen = () => {
           name: data.name ?? "이름 없음",
           brand: adminBrand(data.brand),
           rawBrand: data.brand,
+          recordCount: recipeRecordCount(data),
           mlPerServing: data.mlPerServing,
           caffeineMgPerServing: data.caffeineMgPerServing,
           sugarGPerServing: data.sugarGPerServing,
@@ -255,6 +258,8 @@ const AdminRecipesScreen = () => {
       })
       .sort((a, b) => a.name.localeCompare(b.name, "ko"));
 
+    if (sortBy === "popular") return adminRecipeGroups(filtered, true);
+
     const sorted = [...filtered].sort((a, b) => {
       switch (sortBy) {
         case "brand":
@@ -281,11 +286,7 @@ const AdminRecipesScreen = () => {
       }
     });
 
-    return groupDrinkResults(sorted, "allNames").map((group) =>
-      group.choices.length > 1
-        ? { ...group, choices: sortByBrandAndVolume(group.choices) }
-        : group,
-    );
+    return adminRecipeGroups(sorted, false);
   }, [recipes, search, selectedCategory, visibilityFilter, missingOnly, sortBy]);
 
   const handleTogglePublic = async (item: RecipeItem) => {
@@ -347,12 +348,17 @@ const AdminRecipesScreen = () => {
             </AppText>
           </View>
         </Pressable>
-        <Switch
-          accessibilityLabel={`${recipe.name} ${brand} 공개 여부`}
-          value={visible}
-          onValueChange={() => handleTogglePublic(recipe)}
-          disabled={togglingId === recipe.id}
-        />
+        <View style={styles.rowActions}>
+          <Switch
+            accessibilityLabel={`${recipe.name} ${brand} 공개 여부`}
+            value={visible}
+            onValueChange={() => handleTogglePublic(recipe)}
+            disabled={togglingId === recipe.id}
+          />
+          <AppText preset="caption" color={COLORS.semantic.textSecondary}>
+            기록 {recipe.recordCount.toLocaleString("ko-KR")}회
+          </AppText>
+        </View>
       </View>
     );
   };
@@ -594,19 +600,24 @@ const AdminRecipesScreen = () => {
                         </AppText>
                       </View>
                     </Pressable>
-                    <Pressable
-                      style={styles.expandButton}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${item.name} 브랜드 목록`}
-                      accessibilityState={{ expanded }}
-                      onPress={() => setExpandedKey(expanded ? null : key)}
-                    >
-                      <Ionicons
-                        name={expanded ? "chevron-up" : "chevron-down"}
-                        size={18}
-                        color={COLORS.semantic.textSecondary}
-                      />
-                    </Pressable>
+                    <View style={styles.rowActions}>
+                      <Pressable
+                        style={styles.expandButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${item.name} 브랜드 목록`}
+                        accessibilityState={{ expanded }}
+                        onPress={() => setExpandedKey(expanded ? null : key)}
+                      >
+                        <Ionicons
+                          name={expanded ? "chevron-up" : "chevron-down"}
+                          size={18}
+                          color={COLORS.semantic.textSecondary}
+                        />
+                      </Pressable>
+                      <AppText preset="caption" color={COLORS.semantic.textSecondary}>
+                        기록 {group.recordCount.toLocaleString("ko-KR")}회
+                      </AppText>
+                    </View>
                   </View>
                   {expanded && choices.map((recipe) => renderRecipe(recipe, true))}
                 </>
@@ -798,6 +809,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
+  },
+  rowActions: {
+    alignSelf: "stretch",
+    alignItems: "flex-end",
+    justifyContent: "flex-end",
+    gap: 4,
+    paddingBottom: 6,
   },
   recipeMain: {
     flex: 1,

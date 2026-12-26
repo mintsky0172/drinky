@@ -1,4 +1,4 @@
-import { brandKey, brandLabel, sizeKey, sortByBrandLabel, sortByVolume } from "../../lib/recipeBrand";
+import { brandKey, brandLabel, groupDrinkResults, sizeKey, sortByBrandLabel, sortByVolume } from "../../lib/recipeBrand";
 
 export const nutritionFields = [
   ["mlPerServing", "1회 제공량(mL)"],
@@ -52,6 +52,33 @@ export function sortByBrandAndVolume<T extends {
 ) {
   // Stable brand sorting preserves the volume order within each brand.
   return sortByBrandLabel(sortByVolume(rows));
+}
+
+export function recipeRecordCount(data: {
+  popularityLiveCount?: number;
+  popularityCount?: number;
+  popularityScore?: number;
+}) {
+  const count = Number(data.popularityLiveCount ?? data.popularityCount ?? data.popularityScore ?? 0);
+  return Number.isSafeInteger(count) && count >= 0 ? count : 0;
+}
+
+export function adminRecipeGroups<T extends {
+  id: string;
+  name: string;
+  recordCount: number;
+  brand?: string | null;
+  mlPerServing?: number;
+}>(rows: T[], popular: boolean) {
+  const groups = groupDrinkResults(rows, "allNames").map(group => ({
+    ...group,
+    choices: group.choices.length > 1 ? sortByBrandAndVolume(group.choices) : group.choices,
+    recordCount: group.choices.reduce((total, recipe) => total + recipe.recordCount, 0),
+  }));
+  if (popular) {
+    groups.sort((a, b) => b.recordCount - a.recordCount || a.item.name.localeCompare(b.item.name, "ko"));
+  }
+  return groups;
 }
 
 export function sortEditDrafts(

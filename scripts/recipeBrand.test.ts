@@ -6,7 +6,7 @@ import {
   brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
   multiBrandNames, recipesForBrand, recipeSizes, groupSearchResults, resolveSizeSelection, sizeDescription, sortByBrandLabel,
 } from "../src/lib/recipeBrand";
-import { renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
+import { adminRecipeGroups, recipeRecordCount, renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
 import { recipeFavorite, quickDrink, quickLists, quickDetails, repeatPayload } from "../src/features/entries/quickDrinks";
 import { amountInput, convertAmount, cupLabel, recordEditKey, saveBlockReason, stepAmount } from "../src/features/entries/recordForm";
@@ -885,4 +885,27 @@ test("ingredient icons use original upload order across reuse, duplicates and da
   const sections = iconSections([icons[2], icons[0]], icons, aliases, "");
   assert.deepEqual(sections.today.map(icon => icon.url), [old, recent]);
   assert.deepEqual(sections.rest.map(icon => icon.url), ["legacy"]);
+});
+
+test("admin uses live record counts, including zero, with legacy fallback", () => {
+  assert.equal(recipeRecordCount({ popularityLiveCount: 0, popularityCount: 42 }), 0);
+  assert.equal(recipeRecordCount({ popularityCount: 15, popularityScore: 3 }), 15);
+  assert.equal(recipeRecordCount({ popularityScore: 7 }), 7);
+  assert.equal(recipeRecordCount({}), 0);
+  assert.equal(recipeRecordCount({ popularityLiveCount: -1 }), 0);
+});
+
+test("popular admin rows rank filtered totals and preserve brand and size order", () => {
+  const rows = [
+    { id: "tea", name: "차", brand: "공차", recordCount: 8 },
+    { id: "l", name: "카페 라떼", brand: "스타벅스", mlPerServing: 500, recordCount: 4 },
+    { id: "a", name: "카페라떼", brand: "메가커피", recordCount: 3 },
+    { id: "s", name: "카페라떼", brand: "스타벅스", mlPerServing: 300, recordCount: 2 },
+    { id: "water", name: "물", brand: "브랜드 없음", recordCount: 8 },
+  ];
+  const groups = adminRecipeGroups(rows, true);
+  assert.deepEqual(groups.map(g => [g.item.id, g.recordCount]), [["l", 9], ["water", 8], ["tea", 8]]);
+  assert.deepEqual(groups[0].choices.map(r => r.id), ["a", "s", "l"]);
+  assert.equal(adminRecipeGroups(rows.filter(r => r.id !== "a"), true)[2].recordCount, 6);
+  assert.equal(adminRecipeGroups(rows, false)[0].item.id, "tea");
 });
