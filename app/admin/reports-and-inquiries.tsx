@@ -384,6 +384,7 @@ const ReportAndInquiryScreen = () => {
                         : item.createdByNickname || "사용자"}{" "}
                       •{" "}
                       {formatDate(item.createdAt)}
+                      {!!item.reply?.text && " · 답변 있음"}
                     </AppText>
                   </View>
 

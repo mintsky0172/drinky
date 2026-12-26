@@ -1,4 +1,4 @@
-import { brandKey, brandLabel, distinctBrandChoices, groupDrinkResults, matchesDrink, multiBrandNames, searchSizeLabels, sizeDescription, sortByVolume } from "@/src/lib/recipeBrand";
+import { brandKey, brandLabel, groupSearchResults, matchesDrink, multiBrandNames, sizeDescription, sortByVolume } from "@/src/lib/recipeBrand";
 import {
   Alert,
   Image,
@@ -98,7 +98,6 @@ const DrinkSearchModal = ({
     if (drink) void toggleFavorite(drink);
   };
   const [choiceKey, setChoiceKey] = useState<string | null>(null);
-  const sizeLabels = useMemo(() => searchSizeLabels(items), [items]);
   const multiple = useMemo(() => multiBrandNames(items), [items]);
   const available = useMemo(
     () => brandFilter === null
@@ -155,11 +154,7 @@ const DrinkSearchModal = ({
         return matchesDrink(item, q);
       })
       .sort(compareBySort);
-    return groupDrinkResults(sorted, multiple).map((group) => ({
-      ...group,
-      variants: group.choices,
-      choices: distinctBrandChoices(group.choices),
-    }));
+    return groupSearchResults(sorted, multiple);
   }, [available, multiple, query, selectedCategory, sortMode]);
 
   const chosenKey = favoriteKey ?? choiceKey;
@@ -201,12 +196,7 @@ const DrinkSearchModal = ({
           iconUrl={item.iconUrl}
           size={32}
         />
-        <Text
-          style={styles.rowText}
-          numberOfLines={hideBrand ? 1 : 2}
-          ellipsizeMode="tail"
-          lineBreakStrategyIOS="hangul-word"
-        >
+        <Text style={styles.rowText} lineBreakStrategyIOS="hangul-word">
           {item.name}
         </Text>
         {choices.length > 1 ? (
@@ -215,16 +205,9 @@ const DrinkSearchModal = ({
             <Ionicons name="chevron-forward" size={15} color={COLORS.semantic.textSecondary} />
           </View>
         ) : !hideBrand && item.brand?.trim() ? (
-          <View style={styles.brandDetails}>
-            <Text style={styles.rowBrand} numberOfLines={1}>
-              {brandLabel(item.brand)}
-            </Text>
-            {sizeLabels.has(item.id) && (
-              <Text style={styles.rowSize} numberOfLines={1} ellipsizeMode="tail">
-                {sizeLabels.get(item.id)}
-              </Text>
-            )}
-          </View>
+          <Text style={styles.rowBrand} numberOfLines={1}>
+            {brandLabel(item.brand)}
+          </Text>
         ) : null}
       </Pressable>
     );
@@ -413,7 +396,7 @@ const DrinkSearchModal = ({
           <Pressable style={styles.overlay} onPress={close} />
           <View style={styles.choiceCard}>
             <View style={styles.topBar}>
-              <Text style={styles.title} numberOfLines={1}>
+              <Text style={styles.title} lineBreakStrategyIOS="hangul-word">
                 {choosing.item.name} · {favoriteKey ? "즐겨찾기" : "브랜드 선택"}
               </Text>
               <Pressable accessibilityLabel="닫기" hitSlop={10} onPress={close}>
@@ -449,11 +432,6 @@ const DrinkSearchModal = ({
                   }}
                 >
                   <Text style={styles.rowText}>{brandLabel(choice.brand) || "공통"}</Text>
-                  {sizeLabels.has(choice.id) && (
-                    <Text style={[styles.rowSize, styles.choiceSize]} numberOfLines={1} ellipsizeMode="tail">
-                      {sizeLabels.get(choice.id)}
-                    </Text>
-                  )}
                 </Pressable>
               ))}
             </ScrollView>
@@ -707,31 +685,14 @@ const styles = StyleSheet.create({
   },
   brandCount: { flexDirection: "row", alignItems: "center", gap: 4 },
   brandCountText: { ...TYPOGRAPHY.preset.caption, color: COLORS.semantic.textSecondary },
-  brandDetails: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    maxWidth: "52%",
-    gap: 6,
-  },
   rowBrand: {
+    maxWidth: "52%",
     ...TYPOGRAPHY.preset.caption,
     color: COLORS.semantic.textPrimary,
     opacity: 0.6,
     textAlign: "right",
     flexShrink: 1,
   },
-  rowSize: {
-    ...TYPOGRAPHY.preset.caption,
-    fontSize: 11,
-    lineHeight: 15,
-    color: COLORS.semantic.textPrimary,
-    opacity: 0.45,
-    textAlign: "right",
-    flexShrink: 1,
-    minWidth: 44,
-  },
-  choiceSize: { maxWidth: "55%" },
   sep: {
     height: 1,
     backgroundColor: COLORS.ui.border,

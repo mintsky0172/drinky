@@ -14,7 +14,7 @@ import Toast from "react-native-toast-message";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import AppText from "@/src/components/ui/AppText";
-import TextField from "@/src/components/ui/TextField";
+import SubmissionReplyFields from "@/src/components/admin/SubmissionReplyFields";
 import { COLORS } from "@/src/constants/colors";
 
 export const STATUS_OPTIONS = [
@@ -29,12 +29,17 @@ const AdminReportDetailScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [loading, setLoading] = useState(true);
-  const [item, setItem] = useState<any>(null);
+  const [item, setItem] = useState<Awaited<ReturnType<typeof getReportById>>>(null);
 
   const [status, setStatus] = useState<
     "open" | "reviewing" | "done" | "rejected"
   >("open");
   const [adminMemo, setAdminMemo] = useState("");
+  const [reply, setReply] = useState("");
+  const canReply = !!item?.createdBy && item.createdBy !== "guest" && !item.isAnonymous;
+  const originalReply = typeof item?.reply?.text === "string" ? item.reply.text : "";
+  const changedReply = canReply && reply.trim() !== originalReply;
+  const missingReply = changedReply && !reply.trim();
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -47,6 +52,7 @@ const AdminReportDetailScreen = () => {
       if (data) {
         setStatus(data.status ?? "open");
         setAdminMemo(data.adminMemo ?? "");
+        setReply(typeof data.reply?.text === "string" ? data.reply.text : "");
       }
       setLoading(false);
     };
@@ -54,7 +60,7 @@ const AdminReportDetailScreen = () => {
   }, [id]);
 
   const handleSave = async () => {
-    if (!id) return;
+    if (!id || saving || missingReply) return;
 
     try {
       setSaving(true);
@@ -62,18 +68,19 @@ const AdminReportDetailScreen = () => {
       await updateReportStatus(id, {
         status,
         adminMemo: adminMemo.trim(),
+        reply: changedReply ? reply.trim() : undefined,
       });
 
       Toast.show({
         type: "success",
-        text1: "제보 상태를 저장했어요.",
+        text1: changedReply ? "답변을 저장했어요." : "제보 상태를 저장했어요.",
       });
 
       router.back();
     } catch {
       Toast.show({
         type: "error",
-        text1: "제보 상태 저장에 실패했어요.",
+        text1: "제보 저장에 실패했어요.",
       });
     } finally {
       setSaving(false);
@@ -108,7 +115,7 @@ const AdminReportDetailScreen = () => {
         style={styles.safe}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <ScrollView contentContainerStyle={styles.container}>
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <View style={styles.headerRow}>
             <Pressable onPress={() => router.back()} hitSlop={8}>
               <Ionicons
@@ -184,28 +191,23 @@ const AdminReportDetailScreen = () => {
               })}
             </View>
 
-            <View style={styles.inputGroup}>
-              <AppText preset="h2" style={styles.inputLabel}>
-                관리자 메모
-              </AppText>
-              <TextField
-                value={adminMemo}
-                onChangeText={setAdminMemo}
-                placeholder="검토 결과나 메모를 적어 주세요."
-                placeholderTextColor={COLORS.semantic.textMuted}
-                style={[styles.input, styles.textArea]}
-                multiline
-                textAlignVertical="top"
-              />
-            </View>
+            <SubmissionReplyFields
+              canReply={canReply}
+              reply={reply}
+              onReply={setReply}
+              memo={adminMemo}
+              onMemo={setAdminMemo}
+              saving={saving}
+              missingReply={missingReply}
+            />
           </View>
 
           <Pressable
-            style={[styles.saveButton, saving && styles.saveButtonDisabled]}
+            style={[styles.saveButton, (saving || missingReply) && styles.saveButtonDisabled]}
             onPress={handleSave}
-            disabled={saving}
+            disabled={saving || missingReply}
           >
-            <AppText preset="h2">{saving ? "저장 중..." : "저장하기"}</AppText>
+            <AppText preset="h2">{saving ? "저장 중..." : changedReply ? "답변과 상태 저장" : "저장하기"}</AppText>
           </Pressable>
 
           {item.type === "new_drink" && (
@@ -320,20 +322,6 @@ const styles = StyleSheet.create({
   },
   statusChipTextActive: {
     color: COLORS.base.creamPaper,
-  },
-  inputGroup: {
-    marginTop: 4,
-  },
-  inputLabel: {
-    marginBottom: 6,
-  },
-  input: {
-    paddingHorizontal: 12,
-  },
-  textArea: {
-    minHeight: 120,
-    paddingTop: 12,
-    paddingBottom: 12,
   },
   saveButton: {
     height: 50,

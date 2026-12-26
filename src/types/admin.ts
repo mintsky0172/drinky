@@ -1,3 +1,5 @@
+import type { Timestamp } from "firebase/firestore";
+
 export type UserRole = "user" | "admin";
 
 export type ReportType = "new_drink" | "discontinued_drink"
@@ -17,6 +19,7 @@ export type ReportDoc = {
     isAnonymous?: boolean;
     createdAt: any;
     status: ReportStatus;
+    reply?: { text: string; updatedAt: Timestamp };
     adminMemo?: string;
 };
 
@@ -28,6 +31,7 @@ export type InquiryDoc ={
     isAnonymous?: boolean;
     createdAt: any;
     status: InquiryStatus;
-    adminMemo?: string; 
+    reply?: { text: string; updatedAt: Timestamp };
+    adminMemo?: string;
     email: string;
 }

@@ -146,6 +146,7 @@ export async function updateReportStatus(
   input: {
     status: "open" | "reviewing" | "done" | "rejected";
     adminMemo?: string;
+    reply?: string;
   },
 ) {
   const ref = doc(db, "reports", id);
@@ -153,6 +154,7 @@ export async function updateReportStatus(
   await updateDoc(ref, {
     status: input.status,
     adminMemo: input.adminMemo ?? "",
+    ...(input.reply?.trim() && { reply: { text: input.reply.trim(), updatedAt: serverTimestamp() } }),
     updatedAt: serverTimestamp(),
   });
 }
@@ -162,6 +164,7 @@ export async function updateInquiryStatus(
   input: {
     status: "open" | "done";
     adminMemo?: string;
+    reply?: string;
   },
 ) {
   const ref = doc(db, "inquiries", id);
@@ -169,6 +172,7 @@ export async function updateInquiryStatus(
   await updateDoc(ref, {
     status: input.status,
     adminMemo: input.adminMemo ?? "",
+    ...(input.reply?.trim() && { reply: { text: input.reply.trim(), updatedAt: serverTimestamp() } }),
     updatedAt: serverTimestamp(),
   });
 }

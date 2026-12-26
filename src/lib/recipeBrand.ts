@@ -139,27 +139,15 @@ export function groupDrinkResults<T extends BrandRecipe & { id: string }>(
   return Array.from(rows.values());
 }
 
-// Build once from the catalog so a size-specific query still shows all available sizes.
-export function searchSizeLabels(items: (BrandRecipe & { id: string })[]) {
-  const groups = new Map<string, typeof items>();
-  for (const item of items) {
-    const key = JSON.stringify([drinkNameKey(item.name), brandKey(item.brand)]);
-    const group = groups.get(key);
-    if (group) group.push(item);
-    else groups.set(key, [item]);
-  }
-
-  const labels = new Map<string, string>();
-  for (const group of groups.values()) {
-    const sizes = sortByVolume(group).map(item =>
-      item.sizeLabel?.trim() || (item.mlPerServing ? `${item.mlPerServing}mL` : ""),
-    );
-    const unique = [...new Set(sizes.filter(Boolean))];
-    const firstTwo = unique.slice(0, 2).join(" · ");
-    const text = unique.length > 2 ? `${firstTwo} 외 ${unique.length - 2}개` : firstTwo;
-    if (text) for (const item of group) labels.set(item.id, text);
-  }
-  return labels;
+// Keep all recipes for favorites, but only one search choice per brand.
+export function groupSearchResults<T extends BrandRecipe & { id: string }>(
+  sorted: T[], multiple: ReadonlySet<string>,
+) {
+  return groupDrinkResults(sorted, multiple).map((group) => ({
+    ...group,
+    variants: group.choices,
+    choices: distinctBrandChoices(group.choices),
+  }));
 }
 
 // Search displays one option per brand. The record form resolves the size separately.

@@ -29,3 +29,11 @@ exports.cleanupDeletedAccount = functions
   .runWith({ failurePolicy: true, timeoutSeconds: 540 })
   .auth.user()
   .onDelete((user) => cleanupDeletedAccount(getFirestore(), user.uid));
+
+const { onCall } = require("firebase-functions/v2/https");
+const { submissionHistory } = require("./submissionHistory");
+
+exports.getMySubmissions = onCall(
+  { region: "asia-northeast3", maxInstances: 5 },
+  (request) => submissionHistory(getFirestore(), request),
+);

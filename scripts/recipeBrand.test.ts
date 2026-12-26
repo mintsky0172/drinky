@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { isExistingRecipe, recipeDocumentId } from "../seed/recipeIdentity";
 import {
   brandLabel, brandOptions, distinctBrandChoices, drinkLabel, groupDrinkResults, matchesDrink,
-  multiBrandNames, recipesForBrand, recipeSizes, searchSizeLabels, resolveSizeSelection, sizeDescription, sortByBrandLabel,
+  multiBrandNames, recipesForBrand, recipeSizes, groupSearchResults, resolveSizeSelection, sizeDescription, sortByBrandLabel,
 } from "../src/lib/recipeBrand";
 import { renameBrand, missingNutrition, newSize, duplicateBrands, existingVariant, newVariant, prepareVariants, sortByBrandAndVolume, sortEditDrafts } from "../src/features/admin/recipeVariants";
 import { calculateToppingNutrition } from "../src/features/toppings/caculateToppingNutrition";
@@ -533,18 +533,16 @@ test("edit confirmation tracks form changes and clears when restored", () => {
   assert.equal(recordEditKey({ ...modified, memo: "", recipe: { ...draft.recipe } }), saved);
 });
 
-test("search lists sizes per drink and brand in volume order without duplicate labels", () => {
-  const labels = searchSizeLabels([
+test("search shows one brand choice for multiple sizes and preserves recipes for favorites", () => {
+  const rows = [
     { ...latte, id: "l", sizeLabel: "L", mlPerServing: 500 },
     { ...latte, id: "s", name: "카페라떼", brand: "메가커피", sizeLabel: "S", mlPerServing: 300 },
-    { ...latte, id: "s2", sizeLabel: "S", mlPerServing: 300 },
-    { ...other, id: "plain", mlPerServing: 355 },
-    { ...latte, id: "unknown", name: "차" },
-  ]);
-  assert.equal(labels.get("l"), "S · L");
-  assert.equal(labels.get("s"), "S · L");
-  assert.equal(labels.get("plain"), "355mL");
-  assert.equal(labels.has("unknown"), false);
+  ];
+  const groups = groupSearchResults(rows, multiBrandNames(rows));
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].hideBrand, false);
+  assert.deepEqual(groups[0].choices.map(row => brandLabel(row.brand)), ["메가커피"]);
+  assert.deepEqual(groups[0].variants, rows);
 });
 
 test("record amount input and stepper support fractional cups and whole millilitres", () => {
@@ -585,15 +583,15 @@ test("half cup survives unit switches, history display and nutrition with a full
   assert.equal(cupLabel(0.1 + 0.2), "0.3잔");
 });
 
-test("search abbreviates long size lists after sorting and deduplication", () => {
+test("search counts distinct brands regardless of size labels or volume", () => {
   const rows = ["Venti", "Grande", "Tall", "Grande", "Trenta"].map((sizeLabel, index) => ({
     ...latte, id: String(index), sizeLabel, mlPerServing: [591, 473, 355, 473, 887][index],
   }));
-  const labels = searchSizeLabels(rows);
-  assert.equal(labels.get("0"), "Tall · Grande 외 2개");
-  assert.equal(labels.get("4"), labels.get("0"));
-  assert.equal(distinctBrandChoices(rows).length, 1);
-  assert.equal(distinctBrandChoices([...rows, other]).length, 2);
+  const drinks = [...rows, { ...other, mlPerServing: 355 }];
+  const [result] = groupSearchResults(drinks, multiBrandNames(drinks));
+  assert.equal(result.hideBrand, true);
+  assert.deepEqual(result.choices.map(row => brandLabel(row.brand)), ["메가커피", "스타벅스"]);
+  assert.equal(result.variants.length, drinks.length);
 });
 
 test("quick recording restores exact servings and toppings without copying personal details", () => {

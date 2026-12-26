@@ -180,10 +180,25 @@ service cloud.firestore {
       }
     }
     
-       /* ---------- Reports ---------- */
+    // Staff can update status and private notes without rewriting the public reply.
+    function validReplyUpdate() {
+      let d = request.resource.data;
+      return !d.diff(resource.data).affectedKeys().hasAny(["reply"]) || (
+        resource.data.createdBy != "guest"
+        && resource.data.get("isAnonymous", false) == false
+        && d.reply is map
+        && d.reply.keys().hasOnly(["text", "updatedAt"])
+        && d.reply.text is string
+        && d.reply.text.size() <= 2000
+        && d.reply.text.matches("(?s).*[^\\s].*")
+        && d.reply.updatedAt == request.time
+      );
+    }
+
+    /* ---------- Reports ---------- */
     match /reports/{reportId} {
-      allow create: if
-        request.resource.data.keys().hasAll([
+      allow create: if !request.resource.data.keys().hasAny(["reply"])
+        && request.resource.data.keys().hasAll([
           "type",
           "title",
           "message",
@@ -238,14 +253,14 @@ service cloud.firestore {
         );
 
       allow read: if isAdmin();
-      allow update: if isAdmin();
+      allow update: if isAdmin() && validReplyUpdate();
       allow delete: if false;
     }
 
     /* ---------- Inquiries ---------- */
     match /inquiries/{inquiryId} {
-      allow create: if
-        request.resource.data.keys().hasAll([
+      allow create: if !request.resource.data.keys().hasAny(["reply"])
+        && request.resource.data.keys().hasAll([
           "subject",
           "message",
           "createdBy",
@@ -294,7 +309,7 @@ service cloud.firestore {
         );
 
       allow read: if isAdmin();
-      allow update: if isAdmin();
+      allow update: if isAdmin() && validReplyUpdate();
       allow delete: if false;
     }
 

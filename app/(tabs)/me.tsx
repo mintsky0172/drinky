@@ -340,7 +340,7 @@ function Me() {
           <Pressable style={styles.menuRow}>
             <View style={styles.menuLeft}>
               <Image
-                source={require("@/assets/icons/etc/mail.png")}
+                source={require("@/assets/icons/etc/question.png")}
                 style={styles.menuIcon}
               />
               <AppText
@@ -350,6 +350,19 @@ function Me() {
               >
                 문의하기
               </AppText>
+            </View>
+          </Pressable>
+
+          <View style={styles.menuDivider} />
+
+          <Pressable
+            style={styles.menuRow}
+            accessibilityRole="button"
+            onPress={() => router.push("/me/submissions")}
+          >
+            <View style={styles.menuLeft}>
+              <Image source={require("@/assets/icons/etc/mail.png")} style={styles.menuIcon} />
+              <AppText preset="h3" style={styles.menuText}>내 제보·문의 내역</AppText>
             </View>
           </Pressable>
         </View>

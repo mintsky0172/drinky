@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { initializeApp, deleteApp } = require("firebase/app");
 const {
   getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc,
-  getDoc, getDocs, collection, query, where, deleteDoc, deleteField, terminate,
+  getDoc, getDocs, collection, query, where, deleteDoc, deleteField, terminate, serverTimestamp,
 } = require("firebase/firestore");
 
 const projectId = "demo-drinky-rules";
@@ -140,4 +140,61 @@ test("public users can read only visible toppings; admins can read all", async (
   }
   assert.equal((await getDoc(doc(admin, "toppings/private"))).exists(), true);
   assert.equal((await getDocs(collection(admin, "toppings"))).empty, false);
+});
+
+for (const kind of ["reports", "inquiries"]) {
+  test(kind + " allow only staff replies to signed-in authors and preserve private notes", async () => {
+    const path = kind + "/reply-test";
+    const fields = {
+      ...(kind === "reports" ? { type: "new_drink", title: "Report" } : { subject: "Question" }),
+      message: "Details", createdBy: "user", status: "open", createdAt: serverTimestamp(),
+    };
+    const reply = { text: "확인했어요.\n감사합니다.", updatedAt: serverTimestamp() };
+    await denied(setDoc(doc(user, path), { ...fields, reply }));
+    await setDoc(doc(user, path), fields);
+    await denied(updateDoc(doc(user, path), { reply }));
+    const ref = doc(admin, path);
+    await denied(updateDoc(ref, { reply: { ...reply, text: "   " } }));
+    await denied(updateDoc(ref, { reply: { ...reply, text: "x".repeat(2001) } }));
+    await updateDoc(ref, { reply, adminMemo: "private" });
+    await updateDoc(ref, { status: "done" });
+    assert.equal((await getDoc(ref)).data().reply.text, reply.text);
+    await updateDoc(ref, { reply: { ...reply, text: "수정한 답변" } });
+    assert.equal((await getDoc(ref)).data().adminMemo, "private");
+    await denied(getDoc(doc(user, path)));
+    await setDoc(doc(guest, path + "-guest"), { ...fields, createdBy: "guest", isAnonymous: true });
+    await denied(updateDoc(doc(admin, path + "-guest"), { reply }));
+  });
+}
+
+test("the author's history returns updated replies without exposing internal notes", async () => {
+  const { initializeApp: initAdmin, deleteApp: stopAdmin } = require("firebase-admin/app");
+  const { getFirestore: getAdminDb } = require("firebase-admin/firestore");
+  const { submissionHistory } = require("../functions/submissionHistory");
+  const app = initAdmin({ projectId });
+  try {
+    const db = getAdminDb(app);
+    const writer = client("author");
+    for (const kind of ["inquiries", "reports"]) {
+      const path = kind + "/own";
+      await setDoc(doc(writer, path), {
+        ...(kind === "reports" ? { type: "new_drink", title: "Report" } : { subject: "Inquiry" }),
+        createdBy: "author", createdAt: serverTimestamp(), message: "Details", status: "open",
+      });
+      await updateDoc(doc(admin, path), {
+        reply: { text: "수정한 답변", updatedAt: serverTimestamp() }, adminMemo: "private",
+      });
+    }
+    const request = { auth: { uid: "author" } };
+    const rows = await submissionHistory(db, request);
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.reply.text, "수정한 답변");
+      assert.ok(row.reply.updatedAt > 0);
+      assert.ok(!("adminMemo" in row));
+    }
+    assert.deepEqual(await submissionHistory(db, { auth: { uid: "newcomer" } }), []);
+  } finally {
+    await stopAdmin(app);
+  }
 });
