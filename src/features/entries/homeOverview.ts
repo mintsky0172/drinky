@@ -1,4 +1,4 @@
-import { drinkLabel } from "../../lib/recipeBrand";
+import { brandLabel, drinkLabel } from "../../lib/recipeBrand";
 import type { EntryDoc } from "../../types/drinky";
 import { cupLabel } from "./recordForm";
 
@@ -26,10 +26,10 @@ export function groupDayDrinks(entries: HomeEntry[]) {
   }>();
   const newestFirst = [...entries].sort((a, b) => entryTime(b.consumedAt) - entryTime(a.consumedAt));
   for (const entry of newestFirst) {
-    const name = drinkLabel(entry.drinkName || "알 수 없는 음료", entry.recipeSnapshot?.brand, entry.sizeLabel);
+    const name = drinkLabel(entry.drinkName || "알 수 없는 음료", null, entry.sizeLabel);
     const unit = entry.unit ?? "cup";
     const amount = Number(unit === "cup" ? entry.servings : entry.totalMl) || 0;
-    const key = JSON.stringify([name, unit]);
+    const key = JSON.stringify([brandLabel(entry.recipeSnapshot?.brand), name, unit]);
     const group = groups.get(key) ?? { name, unit, total: 0, records: [] };
     const timestamp = entryTime(entry.consumedAt);
     const date = new Date(timestamp);

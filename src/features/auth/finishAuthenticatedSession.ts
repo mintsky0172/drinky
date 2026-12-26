@@ -89,6 +89,7 @@ async function migrateGuestDataToUser(uid: string) {
       brandLabel: entry.brandLabel ?? null,
       brandNormalized: entry.brandNormalized ?? null,
       iconKey: entry.iconKey,
+      calendarIconUrl: entry.calendarIconUrl ?? null,
       isWaterOnly: entry.isWaterOnly,
       sizeLabel: entry.sizeLabel ?? null,
       servings: entry.servings,

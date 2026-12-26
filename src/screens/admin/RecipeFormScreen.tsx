@@ -1,3 +1,4 @@
+import { useIngredientCatalog } from "@/src/features/entries/useIngredientCatalog";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -171,6 +172,8 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
   const [pendingDrinkIconUri, setPendingDrinkIconUri] = useState<string | null>(
     null,
   );
+  const catalog = useIngredientCatalog(true);
+  const [ingredientIconUrl, setIngredientIconUrl] = useState(original?.ingredientIconUrl ?? "");
   const [calendarIconKey, setCalendarIconKey] = useState(original?.calendarIconKey ?? "");
   const [pendingIngredientIconUri, setPendingIngredientIconUri] = useState<
     string | null
@@ -195,7 +198,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
   };
   const formKey = JSON.stringify({
     name, drafts, category, drinkIconKey, calendarIconKey, pendingDrinkIconUri,
-    pendingIngredientIconUri, isWaterOnly, isPublic, keywords,
+    ingredientIconUrl, pendingIngredientIconUri, isWaterOnly, isPublic, keywords,
   });
   const initialForm = useRef(formKey);
   const saved = useRef(false);
@@ -219,7 +222,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
   if (showSettings && !drinkIconKey && !pendingDrinkIconUri && !original?.iconUrl) {
     validationErrors.push("음료 아이콘 또는 커스텀 아이콘을 선택해 주세요.");
   }
-  if (showSettings && !calendarIconKey && !pendingIngredientIconUri && !original?.ingredientIconUrl) {
+  if (showSettings && !calendarIconKey && !pendingIngredientIconUri && !ingredientIconUrl) {
     validationErrors.push("재료 아이콘 또는 커스텀 아이콘을 선택해 주세요.");
   }
   if (showSettings && isWaterOnly && category !== "water") {
@@ -249,7 +252,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
         drinkIconKey: drinkIconKey.trim(),
         calendarIconKey: calendarIconKey.trim(),
         ...(original?.iconUrl && { iconUrl: original.iconUrl }),
-        ...(original?.ingredientIconUrl && { ingredientIconUrl: original.ingredientIconUrl }),
+        ...(ingredientIconUrl && { ingredientIconUrl }),
         isWaterOnly,
         isPublic,
         normalizedName: name.replace(/\s/g, ""),
@@ -560,12 +563,12 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
               />
               <IconSelectField
                 label="재료 아이콘"
-                value={calendarIconKey}
+                value={pendingIngredientIconUri || ingredientIconUrl ? "커스텀 재료 아이콘" : calendarIconKey}
                 placeholder="재료 아이콘을 선택해 주세요"
                 icon={
                   <IngredientIcon
                     iconKey={resolveIngredientIconKey(calendarIconKey)}
-                    iconUrl={pendingIngredientIconUri ?? original?.ingredientIconUrl}
+                    iconUrl={pendingIngredientIconUri ?? ingredientIconUrl}
                     size={28}
                   />
                 }
@@ -576,7 +579,7 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
                 status={
                   pendingIngredientIconUri
                     ? "새 이미지가 선택됐어요. 저장하면 업로드돼요."
-                    : original?.ingredientIconUrl
+                    : ingredientIconUrl
                       ? "등록된 이미지를 새 브랜드에도 사용해요."
                       : "기본 로컬 아이콘 대신 사용할 이미지를 업로드할 수 있어요."
                 }
@@ -742,12 +745,20 @@ const RecipeFormScreen = ({ originals = [] }: { originals?: Recipe[] }) => {
           visible
           type="ingredient"
           selectedKey={resolveIngredientIconKey(calendarIconKey)}
-          onSelect={(key) => {
+          selectedUrl={pendingIngredientIconUri ?? ingredientIconUrl}
+          catalogIcons={catalog.icons}
+          iconAliases={catalog.aliases}
+          catalogFailed={catalog.failed}
+          onSelect={(key, url) => {
+            setPendingIngredientIconUri(null);
+            setIngredientIconUrl(url ?? "");
             setCalendarIconKey(key);
             setIconPickerTarget(null);
           }}
           onClose={() => setIconPickerTarget(null)}
           onResetToDefault={() => {
+            setPendingIngredientIconUri(null);
+            setIngredientIconUrl("");
             setCalendarIconKey("");
             setIconPickerTarget(null);
           }}

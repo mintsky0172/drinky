@@ -1,6 +1,7 @@
 import {
   arrayUnion,
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -360,6 +361,12 @@ export async function saveRecipes(
       if (input.category === (original.category ?? "other")) delete patch.category;
       if (!original.drinkIconKey && !input.drinkIconKey) delete patch.drinkIconKey;
       if (!original.calendarIconKey && !input.calendarIconKey) delete patch.calendarIconKey;
+      // Reused images reference an existing URL. Never retain the previous upload's path.
+      if (!options.ingredientUri && original.ingredientIconUrl !== input.ingredientIconUrl) {
+        if (!input.ingredientIconUrl) patch.ingredientIconUrl = deleteField();
+        patch.ingredientIconStoragePath = deleteField();
+        patch.ingredientIconUpdatedAt = serverTimestamp();
+      }
       const primary = options.edits.find((edit) => edit.id === original.id);
       Object.assign(patch, sharedIcons, primary?.changes);
       if (Object.keys(patch).length) {

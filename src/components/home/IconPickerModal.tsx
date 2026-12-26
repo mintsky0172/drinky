@@ -1,3 +1,4 @@
+import { iconSections } from "@/src/features/entries/ingredientCatalog";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   FlatList,
@@ -30,9 +31,7 @@ import DrinkIcon from "../common/DrinkIcon";
 import IngredientIcon from "../common/IngredientIcon";
 import { Ionicons } from "@expo/vector-icons";
 import TextField from "../ui/TextField";
-import { query } from "firebase/firestore";
-import { type } from "os";
-import { title } from "process";
+import type { CustomDayIcon } from "@/src/features/entries/dayIcons";
 import ToppingIcon from "../common/ToppingIcon";
 
 type SharedProps = {
@@ -53,7 +52,13 @@ type DrinkProps = SharedProps & {
 type IngredientProps = SharedProps & {
   type: "ingredient";
   selectedKey: IngredientIconKey;
-  onSelect: (key: IngredientIconKey) => void;
+  selectedUrl?: string | null;
+  customIcons?: CustomDayIcon[];
+  dayLocalIcons?: { key: IngredientIconKey; names: string[] }[];
+  catalogIcons?: CustomDayIcon[];
+  iconAliases?: ReadonlyMap<string, string>;
+  catalogFailed?: boolean;
+  onSelect: (key: IngredientIconKey, url?: string) => void;
 };
 
 type ToppingProps = SharedProps & {
@@ -135,6 +140,26 @@ const INGREDIENT_SEARCH_ALIASES: Partial<Record<IngredientIconKey, string[]>> =
     ginger: ["생강", "진저"],
   };
 
+function CustomCell({ icon, selected, onPress }: {
+  icon: CustomDayIcon;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={icon.names.join(", ") + " 재료 아이콘"}
+      accessibilityState={{ selected }}
+      style={[styles.cell, selected && styles.cellSelected]}
+      onPress={onPress}
+    >
+      <View style={styles.iconCircle}>
+        <IngredientIcon iconUrl={icon.url} size={34} />
+      </View>
+    </Pressable>
+  );
+}
+
 const IconPickerModal = (props: Props) => {
   const {
     visible,
@@ -158,12 +183,6 @@ const IconPickerModal = (props: Props) => {
       : type === "ingredient"
         ? INGREDIENT_ICON_KEYS
         : (Object.keys(TOPPING_ICONS) as ToppingIconKey[]);
-  const labels: Readonly<Record<string, string>> =
-    type === "drink"
-      ? DRINK_ICON_LABELS
-      : type === "ingredient"
-        ? INGREDIENT_ICON_LABELS
-        : ({} as Record<string, string>);
   const resolvedTitle = title ?? DEFAULT_TITLES[type];
   const resolvedSubtitle = subtitle ?? DEFAULT_SUBTITLES[type];
 
@@ -171,6 +190,12 @@ const IconPickerModal = (props: Props) => {
     const q = query.trim().toLowerCase();
     if (!q) return keys;
 
+    const labels: Readonly<Record<string, string>> =
+      type === "drink"
+        ? DRINK_ICON_LABELS
+        : type === "ingredient"
+          ? INGREDIENT_ICON_LABELS
+          : ({} as Record<string, string>);
     return keys.filter((key) => {
       const label = labels[key] ?? "";
       const aliases =
@@ -179,7 +204,25 @@ const IconPickerModal = (props: Props) => {
           : [];
       return `${key} ${label} ${aliases.join(" ")}`.toLowerCase().includes(q);
     });
-  }, [keys, labels, query, type]);
+  }, [keys, query, type]);
+
+  const selectedUrl = props.type === "ingredient" ? props.selectedUrl : null;
+  const search = query.trim().toLowerCase();
+  const matches = (icon: { names: string[] }) => !search || icon.names.some(name =>
+    name.toLowerCase().includes(search));
+  const aliases = props.type === "ingredient" ? props.iconAliases : undefined;
+  const isSelectedUrl = (url: string) => !!selectedUrl &&
+    (aliases?.get(url) ?? url) === (aliases?.get(selectedUrl) ?? selectedUrl);
+  const { today: customIcons, rest: catalog } = props.type === "ingredient"
+    ? iconSections(props.customIcons ?? [], props.catalogIcons ?? [], aliases ?? new Map(), search)
+    : { today: [], rest: [] };
+  const localIcons = props.type === "ingredient"
+    ? props.dayLocalIcons?.filter(icon => matches(icon) || filteredKeys.some(key => key === icon.key)) ?? []
+    : [];
+  const gridItems: (string | CustomDayIcon)[] = [
+    ...filteredKeys.filter(key => !localIcons.some(icon => icon.key === key)),
+    ...catalog,
+  ];
 
   const handleClose = () => {
     setQuery("");
@@ -246,18 +289,51 @@ const IconPickerModal = (props: Props) => {
               ) : null}
             </View>
 
-            <Text style={styles.resultText}>{filteredKeys.length}개</Text>
+            {props.type === "ingredient" && props.catalogFailed && (
+              <Text style={styles.resultText}>일부 아이콘을 불러오지 못했어요.</Text>
+            )}
 
             <FlatList
-              data={filteredKeys}
-              keyExtractor={(k) => k}
+              data={gridItems}
+              ListHeaderComponent={props.type === "ingredient" && customIcons.length + localIcons.length > 0 ? (
+                <View>
+                  <Text style={styles.resultText}>이날 마신 음료의 아이콘</Text>
+                  <View style={styles.customGrid}>
+                    {localIcons.map(({ key, names }) => (
+                      <Pressable
+                        key={key}
+                        accessibilityRole="button"
+                        accessibilityLabel={names.join(", ") + " 재료 아이콘"}
+                        accessibilityState={{ selected: !selectedUrl && key === selectedKey }}
+                        style={[styles.cell, !selectedUrl && key === selectedKey && styles.cellSelected]}
+                        onPress={() => props.onSelect(key)}
+                      >
+                        <View style={styles.iconCircle}>
+                          <IngredientIcon iconKey={key} size={34} />
+                        </View>
+                      </Pressable>
+                    ))}
+                    {customIcons.map(icon => (
+                      <CustomCell key={icon.url} icon={icon} selected={isSelectedUrl(icon.url)}
+                        onPress={() => props.onSelect("default", icon.url)} />
+                    ))}
+                  </View>
+                  {gridItems.length > 0 && <Text style={styles.resultText}>아이콘 {gridItems.length}개</Text>}
+                </View>
+              ) : <Text style={styles.resultText}>아이콘 {gridItems.length}개</Text>}
+              keyExtractor={(item) => typeof item === "string" ? item : item.url}
               numColumns={4}
               style={styles.gridList}
               contentContainerStyle={styles.grid}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => {
-                const isSelected = item === selectedKey;
+                if (typeof item !== "string") {
+                  if (props.type !== "ingredient") return null;
+                  return <CustomCell icon={item} selected={isSelectedUrl(item.url)}
+                    onPress={() => props.onSelect("default", item.url)} />;
+                }
+                const isSelected = !selectedUrl && item === selectedKey;
                 const icon =
                   type === "drink" ? (
                     <DrinkIcon iconKey={item as DrinkIconKey} size={34} />
@@ -369,6 +445,7 @@ const styles = StyleSheet.create({
     color: COLORS.semantic.textSecondary,
     marginBottom: 8,
   },
+  customGrid: { flexDirection: "row", flexWrap: "wrap", marginBottom: 10 },
   grid: {
     paddingBottom: 8,
   },

@@ -1,3 +1,5 @@
+import { useIngredientCatalog } from "@/src/features/entries/useIngredientCatalog";
+import { dayIconKey, dayIcons, type DayIconEntry } from "@/src/features/entries/dayIcons";
 import DayDrinkList from "@/src/components/home/DayDrinkList";
 import { goalPercent, groupDayDrinks } from "@/src/features/entries/homeOverview";
 import {
@@ -88,12 +90,6 @@ const NUTRITION_TOOLTIP_TEXT =
   "수분은 순수 물 및 일부 차 종류로만 계산되며, 카페인과 당, 열량은 기록한 음료의 일반적인 레시피 기준으로 합산돼요. 목표 수치는 마이페이지에서 바꿀 수 있어요.\n\n* 수분과 달리 카페인, 당, 열량은 부족해도 괜찮아요.\n* 수분 섭취로 인정되는 차 : 보리차, 루이보스 차, 히비스커스 차, 비트차, 현미차, 옥수수차";
 
 type VariantLevelLabel = "조금 적음" | "적절" | "조금 많음";
-
-function scoreForIcon(entry: { isWaterOnly?: boolean; totalMl?: number }) {
-  const base = Number(entry.totalMl ?? 0);
-  const weight = entry.isWaterOnly ? 0.7 : 1;
-  return base * weight;
-}
 
 function normalizeIngredientIconKey(raw: unknown): IngredientIconKey {
   if (typeof raw !== "string") return "default";
@@ -199,11 +195,6 @@ function buildOverviewFromEntries(entries: any[]) {
     sugarG: 0,
     calorieKcal: 0,
   };
-  const iconScores = new Map<
-    string,
-    { iconKey: IngredientIconKey; iconUrl: string | null; score: number }
-  >();
-
   entries.forEach((e) => {
     const totalMl = Number(e.totalMl ?? 0);
     nextTotals = {
@@ -212,30 +203,6 @@ function buildOverviewFromEntries(entries: any[]) {
       sugarG: nextTotals.sugarG + Number(e.totalSugarG ?? 0),
       calorieKcal: nextTotals.calorieKcal + Number(e.totalCalorieKcal ?? 0),
     };
-
-    const iconKey = inferIngredientIconFromEntry(e);
-    const iconUrl =
-      typeof e?.calendarIconUrl === "string" ? e.calendarIconUrl : null;
-    const score = scoreForIcon(e);
-    const mapKey = iconUrl ? `url:${iconUrl}` : `key:${iconKey}`;
-    const prevIconScore = iconScores.get(mapKey);
-
-    iconScores.set(mapKey, {
-      iconKey,
-      iconUrl,
-      score: (prevIconScore?.score ?? 0) + score,
-    });
-  });
-
-  let topIconKey: IngredientIconKey | null = null;
-  let topIconUrl: string | null = null;
-  let topIconScore = -1;
-  iconScores.forEach((value) => {
-    if (value.score > topIconScore) {
-      topIconScore = value.score;
-      topIconKey = value.iconKey;
-      topIconUrl = value.iconUrl;
-    }
   });
 
   return {
@@ -246,8 +213,14 @@ function buildOverviewFromEntries(entries: any[]) {
       calorieKcal: Math.max(0, Math.round(nextTotals.calorieKcal)),
     },
     todayDrinks: groupDayDrinks(entries),
-    topIconKey,
-    topIconUrl,
+    iconEntries: entries.map(entry => ({
+      iconKey: inferIngredientIconFromEntry(entry),
+      iconUrl: typeof entry.calendarIconUrl === "string" ? entry.calendarIconUrl : null,
+      drinkName: entry.drinkName ?? "",
+      drinkId: entry.drinkId,
+      totalMl: entry.totalMl,
+      isWaterOnly: entry.isWaterOnly,
+    })),
     missing: missingNutrients(entries),
   };
 }
@@ -355,17 +328,16 @@ const HomeScreen = () => {
   const [goalsAchieved, setGoalsAchieved] = useState(false);
   const [hasSeenGoalConfettiToday, setHasSeenGoalConfettiToday] =
     useState(false);
-  const [topIconKey, setTopIconKey] = useState<IngredientIconKey | null>(null);
-  const [topIconUrl, setTopIconUrl] = useState<string | null>(null);
-  const [overrideIconKey, setOverrideIconKey] =
-    useState<IngredientIconKey | null>(null);
-  const todayIconKey = useMemo<IngredientIconKey>(
-    () => overrideIconKey ?? topIconKey ?? "default",
-    [overrideIconKey, topIconKey],
-  );
-  const todayIconUrl = useMemo(
-    () => (overrideIconKey ? null : topIconUrl),
-    [overrideIconKey, topIconUrl],
+  const [iconEntries, setIconEntries] = useState<DayIconEntry<IngredientIconKey>[]>([]);
+  const [overrideIconKey, setOverrideIconKey] = useState<string | null>(null);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const { icons, aliases, byRecipe, urls, failed: iconsFailed } = useIngredientCatalog();
+  const { iconKey: todayIconKey, iconUrl: todayIconUrl, customIcons, localIcons } = useMemo(
+    () => dayIcons(ready ? iconEntries.map(entry => ({
+      ...entry,
+      iconUrl: entry.iconUrl || (entry.drinkId ? byRecipe.get(entry.drinkId) : null),
+    })) : [], ready ? overrideIconKey : null, normalizeIngredientIconKey, urls),
+    [ready, iconEntries, byRecipe, urls, overrideIconKey],
   );
   const [showConfetti, setShowConfetti] = useState(false);
 
@@ -382,7 +354,6 @@ const HomeScreen = () => {
     [totals, goals],
   );
 
-  const [iconPickerOpen, setIconPickerOpen] = useState(false);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reviewPromptCheckedDateRef = useRef<string | null>(null);
@@ -390,6 +361,8 @@ const HomeScreen = () => {
   useEffect(() => {
     setMemoStatus("idle");
     setTodayOneLine("");
+    setOverrideIconKey(null);
+    setIconPickerOpen(false);
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       pendingMemo.current?.();
@@ -443,15 +416,10 @@ const HomeScreen = () => {
         setMissing(overview.missing);
         setLoadedDay(dayId);
         setFailedDay("");
-        setTopIconKey(overview.topIconKey);
-        setTopIconUrl(overview.topIconUrl);
+        setIconEntries(overview.iconEntries);
         setGoals(guestGoals);
         if (!memoDirty.current) setTodayOneLine(summary?.oneLine ?? "");
-        setOverrideIconKey(
-          summary?.overrideIconKey == null
-            ? null
-            : normalizeIngredientIconKey(summary.overrideIconKey),
-        );
+        setOverrideIconKey(summary?.overrideIconKey ?? null);
         setGoalsAchieved(Boolean(summary?.goalsAchieved));
         setHasSeenGoalConfettiToday(Boolean(summary?.confettiShown));
       };
@@ -518,11 +486,7 @@ const HomeScreen = () => {
           setGoalsAchieved(Boolean(data.goalsAchieved));
           setHasSeenGoalConfettiToday(Boolean(data.confettiShown));
           const overrideRaw = data.overrideIconKey;
-          setOverrideIconKey(
-            overrideRaw == null
-              ? null
-              : normalizeIngredientIconKey(overrideRaw),
-          );
+          setOverrideIconKey(typeof overrideRaw === "string" ? overrideRaw : null);
         } else {
           setOverrideIconKey(null);
           if (!memoDirty.current) setTodayOneLine("");
@@ -564,15 +528,13 @@ const HomeScreen = () => {
         setLoadedDay(dayId);
         setFailedDay("");
         setTodayDrinks(overview.todayDrinks);
-        setTopIconKey(overview.topIconKey);
-        setTopIconUrl(overview.topIconUrl);
+        setIconEntries(overview.iconEntries);
       },
       () => {
         // entries 구독 실패 시 초기화
         setTodayDrinks([]);
         setTotals({ waterMl: 0, caffeineMg: 0, sugarG: 0, calorieKcal: 0 });
-        setTopIconKey(null);
-        setTopIconUrl(null);
+        setIconEntries([]);
         setMissing(missingNutrients([]));
         setFailedDay(dayId);
       },
@@ -656,7 +618,9 @@ const HomeScreen = () => {
   }, [initializing, ready, todayDrinks.length, todayKey, user]);
 
   /** 2) 아이콘 선택: 즉시 저장 */
-  const handleSelectIcon = async (key: IngredientIconKey) => {
+  const handleSelectIcon = async (iconKey: IngredientIconKey, url?: string) => {
+    if (url && !urls.has(url) && !customIcons.some(icon => icon.url === url)) return;
+    const key = dayIconKey(iconKey, url);
     setIconPickerOpen(false);
     setOverrideIconKey(key);
 
@@ -944,14 +908,21 @@ const HomeScreen = () => {
             }
             oneLine={todayOneLine}
             saveStatus={memoStatus}
-            onPressIcon={() => setIconPickerOpen(true)}
+            onPressIcon={() => ready && setIconPickerOpen(true)}
             onChangeOneLine={handleChangeOneLine}
             onSubmitOneLine={handleSubmitOneLine}
           />
           <IconPickerModal
-            visible={iconPickerOpen}
+            visible={iconPickerOpen && ready}
             type="ingredient"
-            selectedKey={todayIconKey}
+            subtitle="음료명이나 재료명으로 아이콘을 검색할 수 있어요."
+            catalogIcons={icons}
+            iconAliases={aliases}
+            catalogFailed={iconsFailed}
+            selectedKey={todayIconKey ?? "default"}
+            selectedUrl={todayIconUrl}
+            customIcons={customIcons}
+            dayLocalIcons={localIcons}
             onSelect={handleSelectIcon}
             onClose={() => setIconPickerOpen(false)}
             onResetToDefault={handleResetIcon}

@@ -1,3 +1,4 @@
+import { dayIcons } from "@/src/features/entries/dayIcons";
 import { cupLabel } from "@/src/features/entries/recordForm";
 import type { RecipeSnapshot } from "@/src/types/drinky";
 import { consumedTime, entryDetails } from "@/src/lib/calendar/entryDetails";
@@ -650,6 +651,8 @@ function Calendar() {
 
   const calendarMetaByDateKey = useMemo<Record<string, CalendarDayMeta>>(() => {
     const result: Record<string, CalendarDayMeta> = {};
+    const publicUrls = new Set(Object.values(recipesById).flatMap(recipe =>
+      recipe.ingredientIconUrl ? [recipe.ingredientIconUrl.trim()] : []));
 
     const allDateKeys = new Set([
       ...Object.keys(entriesByDateKey),
@@ -660,54 +663,19 @@ function Calendar() {
       const entries = entriesByDateKey[dateKey] ?? [];
       const summary = summariesByDateKey[dateKey];
 
-      const overrideKey = summary?.overrideIconKey
-        ? normalizeIngredientIconKey(summary.overrideIconKey)
-        : null;
-
-      let computedIconKey: IngredientIconKey | null = null;
-      let computedIconUrl: string | null = null;
-
-      if (!overrideKey) {
-        const iconScores = new Map<
-          string,
-          { iconKey: IngredientIconKey; iconUrl: string | null; score: number }
-        >();
-
-        entries.forEach((entry) => {
-          const matchedRecipe =
-            (entry.drinkId ? recipesById[entry.drinkId] : undefined) ??
-            recipesByName[entry.drinkName.trim().toLowerCase()];
-          const key = inferIngredientIconFromEntry(entry);
-          const iconUrl =
-            typeof entry.calendarIconUrl === "string"
-              ? entry.calendarIconUrl
-              : (matchedRecipe?.ingredientIconUrl ?? null);
-          const ml = Number(entry.totalMl ?? 0);
-          const weight = entry.isWaterOnly ? 0.7 : 1;
-          const score = ml * weight;
-          const mapKey = iconUrl ? `url:${iconUrl}` : `key:${key}`;
-          const prev = iconScores.get(mapKey);
-
-          iconScores.set(mapKey, {
-            iconKey: key,
-            iconUrl,
-            score: (prev?.score ?? 0) + score,
-          });
-        });
-
-        let max = -1;
-        iconScores.forEach((value) => {
-          if (value.score > max) {
-            max = value.score;
-            computedIconKey = value.iconKey;
-            computedIconUrl = value.iconUrl;
-          }
-        });
-      }
+      const { iconKey, iconUrl } = dayIcons(entries.map(entry => {
+        const recipe = (entry.drinkId ? recipesById[entry.drinkId] : undefined) ??
+          recipesByName[entry.drinkName.trim().toLowerCase()];
+        return {
+          ...entry,
+          iconKey: inferIngredientIconFromEntry(entry),
+          iconUrl: entry.calendarIconUrl || recipe?.ingredientIconUrl,
+        };
+      }), summary?.overrideIconKey, normalizeIngredientIconKey, publicUrls);
 
       result[dateKey] = {
-        iconKey: overrideKey ?? computedIconKey ?? null,
-        iconUrl: overrideKey ? null : computedIconUrl,
+        iconKey,
+        iconUrl,
         oneLine: summary?.oneLine ?? "",
       };
     });

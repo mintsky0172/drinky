@@ -1,3 +1,4 @@
+import { ingredientCatalog, mergeIngredientIcons, iconSections } from "../src/features/entries/ingredientCatalog";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isExistingRecipe, recipeDocumentId } from "../seed/recipeIdentity";
@@ -11,6 +12,7 @@ import { recipeFavorite, quickDrink, quickLists, quickDetails, repeatPayload } f
 import { amountInput, convertAmount, cupLabel, recordEditKey, saveBlockReason, stepAmount } from "../src/features/entries/recordForm";
 import { consumedTime, entryDetails } from "../src/lib/calendar/entryDetails";
 import { addMonths, toDateKey } from "../src/lib/calendar/calendarUtils";
+import { dayIconKey, dayIcons } from "../src/features/entries/dayIcons";
 import { goalPercent, groupDayDrinks } from "../src/features/entries/homeOverview";
 import { hasIncompleteNutrition, missingNutrients } from "../src/features/entries/hasIncompleteNutrition";
 import buildEntryPayload, { calculateEntryNutrition } from "../src/features/entries/buildEntryPayload";
@@ -661,6 +663,8 @@ test("home keeps every edit target, newest first, within a drink total", () => {
   ];
   const groups = groupDayDrinks(entries);
   assert.equal(groups.length, 3);
+  assert.deepEqual(groups.map(group => group.name), ["라떼 · M", "라떼 · L", "라떼 · M"]);
+  assert.notEqual(groups[0].key, groups[2].key);
   assert.equal(groups[0].servingsText, "1.5잔");
   assert.deepEqual(groups[0].records, [
     { id: "afternoon", time: "14:05", detail: "1잔" },
@@ -792,4 +796,93 @@ test("a search favorite matches a one-cup history favorite and retains its recip
   assert.notEqual(quickDrink({ ...entry, servings: 2 })?.id, favorite.id);
   assert.notEqual(recipeFavorite({ ...recipe, id: "latte-L", sizeLabel: "L" })?.id, favorite.id);
   assert.equal(recipeFavorite({ ...recipe, name: " " }), null);
+});
+
+test("day icon choices use the day's custom ingredient URLs, keeping all drink names for search", () => {
+  const url = "https://example.com/Tea.png?token=AB";
+  const tea = { drinkName: "녹차", iconKey: "leaf", iconUrl: url, totalMl: 100 };
+  const coffee = { drinkName: "커피", iconKey: "coffee", totalMl: 800 };
+  const entries = [coffee, tea, tea, { ...tea, drinkName: "녹차 라떼" }];
+  const key = dayIconKey("default", url);
+  const selected = dayIcons(entries, key, String);
+  assert.deepEqual(selected.customIcons, [{ url, names: ["녹차", "녹차 라떼"] }]);
+  assert.equal(selected.iconUrl, url);
+  assert.deepEqual(selected.localIcons, [{ key: "coffee", names: ["커피"] }]);
+  assert.equal(dayIcons(entries, null, String).iconKey, "coffee");
+  assert.equal(dayIcons([coffee], key, String).iconUrl, null);
+  assert.equal(dayIcons([coffee], key, String).iconKey, "coffee");
+  assert.equal(dayIcons([], key, String).iconKey, null);
+});
+
+test("local overrides, weighted automatic selection and different custom icons stay independent", () => {
+  const entries = [
+    { drinkName: "물", iconKey: "water", totalMl: 500, isWaterOnly: true },
+    { drinkName: "차", iconKey: "leaf", iconUrl: "https://example.com/A", totalMl: 400 },
+    { drinkName: "다른 차", iconKey: "leaf", iconUrl: "https://example.com/B", totalMl: 150 },
+  ];
+  assert.equal(dayIcons(entries, null, String).iconUrl, entries[1].iconUrl);
+  assert.equal(dayIcons(entries, dayIconKey("leaf", entries[2].iconUrl), String).iconUrl, entries[2].iconUrl);
+  const local = dayIcons(entries, dayIconKey("coffee"), String);
+  assert.equal(local.iconKey, "coffee");
+  assert.equal(local.iconUrl, null);
+  assert.equal(local.customIcons.length, 2);
+});
+
+test("public ingredient icons can represent an empty day while admin can also reuse hidden icons", () => {
+  const url = "https://example.org/Tea.png";
+  const recipes = [
+    { id: "a", name: "차", ingredientIconUrl: url, isPublic: true },
+    { id: "b", name: "녹차", ingredientIconUrl: url, isPublic: true },
+    { id: "c", name: "녹차", ingredientIconUrl: url, isPublic: true },
+    { id: "d", name: "숨김", ingredientIconUrl: url + "2", isPublic: false },
+    { id: "e", name: "삭제", ingredientIconUrl: url + "3", deletedAt: true },
+    { id: "f", name: "기본", isPublic: true },
+  ];
+  const catalog = ingredientCatalog(recipes);
+  assert.deepEqual(catalog.icons, [{ url, names: ["녹차", "차"] }]);
+  assert.equal(catalog.byRecipe.get("c"), url);
+  assert.equal(ingredientCatalog(recipes, true).icons.length, 2);
+  const key = dayIconKey("default", url);
+  const empty = dayIcons([], key, String, catalog.urls);
+  assert.equal(empty.iconUrl, url);
+  assert.ok(empty.iconKey);
+  assert.deepEqual(empty.customIcons, []);
+  assert.equal(dayIcons([], dayIconKey("default", url + "2"), String, catalog.urls).iconUrl, null);
+  const drinks = [{ drinkName: "커피", iconKey: "coffee", totalMl: 300 }];
+  assert.equal(dayIcons(drinks, key, String, catalog.urls).iconUrl, url);
+  assert.equal(dayIcons(drinks, null, String, catalog.urls).iconKey, "coffee");
+});
+
+test("identical uploads share one cell, preserve selected URLs and search across both sections", () => {
+  const rows = ["배 라벤더", "아이스 배", "배 모과", "구아바 밀크티", "구아바 아이스티", "사과"]
+    .map((name, i) => ({ url: String(i), names: [name] }));
+  const hashes = new Map(rows.map(({ url }, i) => [url, i < 3 ? "pear" : i < 5 ? "guava" : "apple"]));
+  const { icons, aliases } = mergeIngredientIcons(rows, hashes);
+  assert.equal(icons.length, 3);
+  assert.equal(aliases.get("1"), aliases.get("2"));
+  const day = [rows[1], rows[2]];
+  const sections = iconSections(day, icons, aliases, "");
+  assert.equal(sections.today.length, 1);
+  assert.equal(sections.today[0].url, "1");
+  assert.deepEqual(sections.rest.map(row => row.url), ["3", "5"]);
+  assert.equal(iconSections(day, icons, aliases, "라벤더").today.length, 1);
+  assert.equal(iconSections(day, icons, aliases, "아이스티").rest.length, 1);
+  assert.equal(mergeIngredientIcons(rows, new Map()).icons.length, rows.length);
+});
+
+test("ingredient icons use original upload order across reuse, duplicates and day sections", () => {
+  const old = "https://example.org/tea_1700000000000.png?alt=media";
+  const recent = "https://example.org/apple_1800000000000.png";
+  const copy = "https://example.org/copy_1900000000000.png";
+  const catalog = ingredientCatalog([
+    { id: "1", name: "가", ingredientIconUrl: recent, isPublic: true },
+    { id: "2", name: "차", ingredientIconUrl: old, isPublic: true, createdAt: { toMillis: () => 2000000000000 } },
+    { id: "3", name: "복사", ingredientIconUrl: copy, isPublic: true },
+    { id: "4", name: "다", ingredientIconUrl: "legacy", isPublic: true, ingredientIconUpdatedAt: { toMillis: () => 1750000000000 } },
+  ]);
+  const { icons, aliases } = mergeIngredientIcons(catalog.icons, new Map([[old, "tea"], [copy, "tea"]]));
+  assert.deepEqual(icons.map(icon => icon.url), [old, "legacy", recent]);
+  const sections = iconSections([icons[2], icons[0]], icons, aliases, "");
+  assert.deepEqual(sections.today.map(icon => icon.url), [old, recent]);
+  assert.deepEqual(sections.rest.map(icon => icon.url), ["legacy"]);
 });
