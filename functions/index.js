@@ -37,3 +37,18 @@ exports.getMySubmissions = onCall(
   { region: "asia-northeast3", maxInstances: 5 },
   (request) => submissionHistory(getFirestore(), request),
 );
+
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { setSubmissionPush, notifySubmission } = require("./adminPush");
+
+const adminPushOptions = { region: "asia-northeast3", maxInstances: 5 };
+exports.setAdminSubmissionPush = onCall(adminPushOptions,
+  request => setSubmissionPush(getFirestore(), request));
+exports.notifyAdminReport = onDocumentCreated(
+  { ...adminPushOptions, document: "reports/{id}", retry: true },
+  event => notifySubmission(getFirestore(), event, "report"),
+);
+exports.notifyAdminInquiry = onDocumentCreated(
+  { ...adminPushOptions, document: "inquiries/{id}", retry: true },
+  event => notifySubmission(getFirestore(), event, "inquiry"),
+);

@@ -1,3 +1,5 @@
+import SubmissionPushSetting from "@/src/components/admin/SubmissionPushSetting";
+import { notifications } from "@/src/features/admin/submissionPush";
 import {
   ActivityIndicator,
   Pressable,
@@ -136,6 +138,12 @@ const AdminScreen = () => {
               color={COLORS.semantic.textSecondary}
             />
           </Pressable>
+          {user && notifications && (
+            <>
+              <View style={styles.itemDivider} />
+              <SubmissionPushSetting uid={user.uid} />
+            </>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>

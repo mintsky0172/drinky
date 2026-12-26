@@ -1,3 +1,4 @@
+import { useSubmissionPush } from "@/src/features/admin/submissionPush";
 import { Stack } from "expo-router";
 import { useFonts } from "expo-font";
 import * as WebBrowser from "expo-web-browser";
@@ -52,6 +53,11 @@ const toastConfig = {
   ),
 };
 
+function SubmissionPushListener() {
+  useSubmissionPush();
+  return null;
+}
+
 export default function RootLayout() {
   const [loaded] = useFonts({
     Iseoyun: require("../assets/fonts/Iseoyun.ttf"),
@@ -72,6 +78,7 @@ export default function RootLayout() {
             contentStyle: { backgroundColor: "transparent" },
           }}
         />
+        <SubmissionPushListener />
         <Toast config={toastConfig} />
       </ImageBackground>
     </AuthProvider>

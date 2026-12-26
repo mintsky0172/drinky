@@ -2,7 +2,7 @@
   "expo": {
     "name": "drinky",
     "slug": "drinky",
-    "version": "3.1.0",
+    "version": "3.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "drinky",
@@ -42,6 +42,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-notifications",
       [
         "expo-splash-screen",
         {

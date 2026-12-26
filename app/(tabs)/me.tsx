@@ -1,3 +1,4 @@
+import { disableSubmissionPush } from "@/src/features/admin/submissionPush";
 import { openLegalDocument } from "@/src/lib/legal";
 import AppText from "@/src/components/ui/AppText";
 import { COLORS } from "@/src/constants/colors";
@@ -143,8 +144,26 @@ function Me() {
 
   const router = useRouter();
 
-  const onLogout = async () => {
+  const signOutWithPush = async () => {
+    try {
+      if (user) await disableSubmissionPush(user.uid);
+    } catch {
+      Alert.alert("알림을 해제하지 못했어요", "로그아웃 후에도 이 기기로 제보·문의 알림이 올 수 있어요.", [
+        { text: "취소", style: "cancel" },
+        { text: "로그아웃", onPress: async () => {
+          await signOut(auth);
+          await setGuestMode();
+          router.replace("/");
+        } },
+      ]);
+      return false;
+    }
     await signOut(auth);
+    return true;
+  };
+
+  const onLogout = async () => {
+    if (!await signOutWithPush()) return;
     await setGuestMode();
     router.replace("/");
   };
@@ -175,7 +194,7 @@ function Me() {
                 Alert.alert("본인 확인이 필요해요", "기록은 그대로 유지돼요. 같은 계정으로 다시 로그인한 뒤 탈퇴해 주세요.", [
                   { text: "취소", style: "cancel" },
                   { text: "다시 로그인", onPress: async () => {
-                    await signOut(auth);
+                    if (!await signOutWithPush()) return;
                     router.replace("/login");
                   } },
                 ]);
